@@ -6,8 +6,11 @@ import {
   toLocalPoint,
   type LocalPoint,
 } from './ops';
+import { resolvePartColour } from './partColour';
 import { extrudeShape3D } from './primitives';
 import type { ScenePart } from './types';
+
+export { computePartBounds, computeSceneBounds, type WorldBounds } from './bounds';
 
 /**
  * Central-difference step in mm used for SDF gradients (normals, Newton projection).
@@ -23,16 +26,8 @@ export interface SceneEvalResult {
   dominantPartId: string;
 }
 
-export interface WorldBounds {
-  minX: number;
-  minY: number;
-  minZ: number;
-  maxX: number;
-  maxY: number;
-  maxZ: number;
-}
-
 const _localPoint: LocalPoint = { x: 0, y: 0, z: 0, minScale: 1 };
+const _partColour: [number, number, number] = [0, 0, 0];
 
 function evaluatePartDistance(part: ScenePart, wx: number, wy: number, wz: number): number {
   const px = part.mirrorX ? foldSymmetryX(wx) : wx;
@@ -112,11 +107,13 @@ export function evaluateScene(
     const d = evaluatePartDistance(part, wx, wy, wz);
 
     if (part.operation === 'add') {
+      // `_localPoint` still holds this part's local coordinates from evaluatePartDistance.
+      resolvePartColour(part, _localPoint.x, _localPoint.y, _localPoint.z, _partColour);
       if (!hasAdd) {
         acc = d;
-        r = part.colour[0];
-        g = part.colour[1];
-        b = part.colour[2];
+        r = _partColour[0];
+        g = _partColour[1];
+        b = _partColour[2];
         dominantPartId = part.id;
         hasAdd = true;
       } else {
@@ -124,9 +121,9 @@ export function evaluateScene(
         const wA = blend.weightA;
         const wB = 1 - wA;
         acc = blend.distance;
-        r = r * wA + part.colour[0] * wB;
-        g = g * wA + part.colour[1] * wB;
-        b = b * wA + part.colour[2] * wB;
+        r = r * wA + _partColour[0] * wB;
+        g = g * wA + _partColour[1] * wB;
+        b = b * wA + _partColour[2] * wB;
         if (wB > 0.5) {
           dominantPartId = part.id;
         }
@@ -160,91 +157,4 @@ export function computeGradient(
   out[0] = dx * inv2Eps;
   out[1] = dy * inv2Eps;
   out[2] = dz * inv2Eps;
-}
-
-/**
- * Computes conservative per-axis world AABB from the union of additive parts' bounds
- * plus melt radius and extra padding (in mm).
- */
-export function computeSceneBounds(
-  parts: readonly ScenePart[],
-  extraPadMm: number = 0,
-): WorldBounds {
-  let minX = Infinity;
-  let minY = Infinity;
-  let minZ = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  let maxZ = -Infinity;
-
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (!part || part.operation === 'subtract') continue;
-
-    const sx = part.transform.scale[0];
-    const sy = part.transform.scale[1];
-    const sz = part.transform.scale[2];
-    const lx = (part.params.radius + part.params.roundness) * sx;
-    const ly = ((part.params.height ?? part.params.radius) + part.params.roundness) * sy;
-    const lz = (part.params.halfThickness + part.params.roundness) * sz;
-
-    const rx = part.transform.rotation[0];
-    const ry = part.transform.rotation[1];
-    const rz = part.transform.rotation[2];
-
-    // Conservative rotated AABB half-extents (exact for axis-aligned, tight for rotated)
-    let halfX = lx;
-    let halfY = ly;
-    let halfZ = lz;
-    if (rx !== 0 || ry !== 0 || rz !== 0) {
-      const cx = Math.cos(rx);
-      const sxr = Math.sin(rx);
-      const cy = Math.cos(ry);
-      const syr = Math.sin(ry);
-      const cz = Math.cos(rz);
-      const szr = Math.sin(rz);
-
-      const m00 = cy * cz;
-      const m01 = sxr * syr * cz - cx * szr;
-      const m02 = cx * syr * cz + sxr * szr;
-      const m10 = cy * szr;
-      const m11 = sxr * syr * szr + cx * cz;
-      const m12 = cx * syr * szr - sxr * cz;
-      const m20 = -syr;
-      const m21 = sxr * cy;
-      const m22 = cx * cy;
-
-      halfX = Math.abs(m00) * lx + Math.abs(m01) * ly + Math.abs(m02) * lz;
-      halfY = Math.abs(m10) * lx + Math.abs(m11) * ly + Math.abs(m12) * lz;
-      halfZ = Math.abs(m20) * lx + Math.abs(m21) * ly + Math.abs(m22) * lz;
-    }
-
-    const pad = part.meltRadius + extraPadMm;
-    const ex = halfX + pad;
-    const ey = halfY + pad;
-    const ez = halfZ + pad;
-
-    const px = part.transform.position[0];
-    const py = part.transform.position[1];
-    const pz = part.transform.position[2];
-
-    const xLo = part.mirrorX ? Math.min(px - ex, -px - ex) : px - ex;
-    const xHi = part.mirrorX ? Math.max(px + ex, -px + ex) : px + ex;
-    const yLo =
-      part.flattenBaseY !== undefined ? Math.max(part.flattenBaseY - 2, py - ey) : py - ey;
-    const yHi = py + ey;
-
-    if (xLo < minX) minX = xLo;
-    if (yLo < minY) minY = yLo;
-    if (pz - ez < minZ) minZ = pz - ez;
-    if (xHi > maxX) maxX = xHi;
-    if (yHi > maxY) maxY = yHi;
-    if (pz + ez > maxZ) maxZ = pz + ez;
-  }
-
-  if (!Number.isFinite(minX)) {
-    return { minX: -10, minY: -2, minZ: -10, maxX: 10, maxY: 10, maxZ: 10 };
-  }
-
-  return { minX, minY, minZ, maxX, maxY, maxZ };
 }

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useDocumentStore } from '../store/documentStore';
+import { initDocumentSync } from '../store/documentSync';
 import { useUIStore } from '../store/uiStore';
 import {
   applyMagneticDetent,
@@ -6,13 +8,16 @@ import {
   settleSplitRatio,
   SPLIT_DETENTS,
 } from '../store/splitMath';
+import { tryDeleteSelectedVertex } from '../viewport2d/sketchBus';
 import { SketchViewport2D } from '../viewport2d/SketchViewport2D';
 import { StudioViewport3D } from '../viewport3d/StudioViewport3D';
 import { TopBar } from './TopBar';
 import { ToolRail } from './ToolRail';
 import { RightPanel } from './RightPanel';
 import { BottomSheet } from './BottomSheet';
+import { ContextPill } from './ContextPill';
 import { SettingsModal } from './SettingsModal';
+import { ToastPill } from './ToastPill';
 import styles from './LiveSplitView.module.css';
 
 export function LiveSplitView() {
@@ -88,7 +93,11 @@ export function LiveSplitView() {
     return () => observer.disconnect();
   }, [updateContainerSize]);
 
-  // Keyboard shortcuts: 1 / 2 / 3 for 2D / Split / 3D
+  // One-time bridge: document store ⇄ UI store (finish, selection, title).
+  useEffect(() => initDocumentSync(), []);
+
+  // Keyboard shortcuts: 1 / 2 / 3 view modes, Cmd/Ctrl+Z undo, +Shift+Z / Ctrl+Y redo,
+  // Delete / Backspace remove, Escape deselect.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (settingsOpen) return;
@@ -101,7 +110,34 @@ export function LiveSplitView() {
       ) {
         return;
       }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && !e.altKey) {
+        const key = e.key.toLowerCase();
+        const doc = useDocumentStore.getState();
+        if (key === 'z') {
+          e.preventDefault();
+          if (e.shiftKey) doc.redo();
+          else doc.undo();
+        } else if (key === 'y' && e.ctrlKey) {
+          e.preventDefault();
+          doc.redo();
+        }
+        return;
+      }
+      if (e.altKey) return;
+
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        if (!tryDeleteSelectedVertex()) useDocumentStore.getState().deleteSelectedPart();
+        return;
+      }
+      if (e.key === 'Escape') {
+        const ui = useUIStore.getState();
+        if (ui.contextPill) ui.closeContextPill();
+        else useDocumentStore.getState().selectPart(null);
+        return;
+      }
 
       if (e.key === '1') {
         if (compact) {
@@ -238,6 +274,8 @@ export function LiveSplitView() {
       <RightPanel />
       <BottomSheet />
       <SettingsModal />
+      <ToastPill />
+      <ContextPill />
 
       <main
         ref={splitAreaRef}

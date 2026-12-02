@@ -1,3 +1,7 @@
+import { sdEyes3D } from './eyes';
+import { sdLimb3D } from './limb';
+import { sdPolygon2D } from './polygon';
+import { sdSmile3D } from './smile';
 import type { ShapeKind, ShapeParams } from './types';
 
 function length2(x: number, y: number): number {
@@ -197,12 +201,106 @@ export function evaluateShape2D(
       return sdDrop2D(px, py, r, h);
     case 'moon':
       return sdMoon2D(px, py, r, params.innerRadius ?? r * 0.8, params.cutOffset ?? r * 0.55);
+    case 'freehand':
+      return params.contour && params.contour.length >= 3
+        ? sdPolygon2D(px, py, params.contour)
+        : sdCircle2D(px, py, r);
+    // Inherently 3D kinds: their 2D field is the Z = 0 cross-section.
+    case 'limb':
+      return sdLimb3D(px, py, 0, params);
+    case 'eyes':
+      return sdEyes3D(px, py, 0, params);
+    case 'smile':
+      return sdSmile3D(px, py, 0, params);
   }
+}
+
+export const MAX_TAPER = 0.5;
+
+function clampTaper(t: number | undefined): number {
+  if (t === undefined) return 0;
+  return t < -MAX_TAPER ? -MAX_TAPER : t > MAX_TAPER ? MAX_TAPER : t;
+}
+
+/** True when the side-profile parameters change the extrusion from the plain M2 prism. */
+export function hasSideProfile(params: ShapeParams): boolean {
+  return (
+    params.frontThickness !== undefined ||
+    params.backThickness !== undefined ||
+    (params.frontTaper !== undefined && params.frontTaper !== 0) ||
+    (params.backTaper !== undefined && params.backTaper !== 0)
+  );
+}
+
+/**
+ * Resolved side profile: +Z extent `front`, -Z extent `back`, and per-side taper.
+ * The silhouette scale at height z is `1 - frontTaper * z / front` for z ≥ 0 and
+ * `1 - backTaper * |z| / back` for z < 0.
+ */
+export interface SideProfile {
+  front: number;
+  back: number;
+  frontTaper: number;
+  backTaper: number;
+}
+
+export function resolveSideProfile(params: ShapeParams): SideProfile {
+  return {
+    front: Math.max(0.1, params.frontThickness ?? params.halfThickness),
+    back: Math.max(0.1, params.backThickness ?? params.halfThickness),
+    frontTaper: clampTaper(params.frontTaper),
+    backTaper: clampTaper(params.backTaper),
+  };
+}
+
+/** Silhouette scale factor at local height `z` for the given profile. */
+export function profileScaleAt(profile: SideProfile, z: number): number {
+  if (z >= 0) {
+    const u = Math.min(1, z / profile.front);
+    return 1 - profile.frontTaper * u;
+  }
+  const u = Math.min(1, -z / profile.back);
+  return 1 - profile.backTaper * u;
+}
+
+/**
+ * Side-profiled extrusion (asymmetric front/back thickness + per-side taper).
+ * The 2D silhouette is scaled about the local Z axis as a function of Z; the distance is
+ * divided by a conservative Lipschitz factor so it never over-estimates across the tapered wall.
+ */
+function extrudeProfiled(
+  shape: ShapeKind,
+  px: number,
+  py: number,
+  pz: number,
+  params: ShapeParams,
+): number {
+  const profile = resolveSideProfile(params);
+  const s = Math.max(0.05, profileScaleAt(profile, pz));
+  const inv = 1 / s;
+  const tz = pz >= 0 ? profile.frontTaper / profile.front : profile.backTaper / profile.back;
+  const slope = (Math.abs(tz) * Math.hypot(px, py)) / s;
+  const lipschitz = 1 / Math.sqrt(1 + slope * slope);
+  const d2 = evaluateShape2D(shape, px * inv, py * inv, params) * s * lipschitz;
+
+  const half = (profile.front + profile.back) * 0.5;
+  const zCentre = (profile.front - profile.back) * 0.5;
+  const insetBevel = shape === 'roundedBox' || shape === 'freehand';
+  const rawBevel = Math.max(0, params.roundness);
+  const bevel = insetBevel ? Math.min(rawBevel, half * 0.85) : rawBevel;
+  const d2Adjusted = insetBevel ? d2 + bevel : d2;
+  const dz = Math.abs(pz - zCentre) - Math.max(0.1, half - bevel);
+  const outDist = Math.hypot(Math.max(d2Adjusted, 0), Math.max(dz, 0));
+  const inDist = Math.min(Math.max(d2Adjusted, dz), 0);
+  return outDist + inDist - bevel;
 }
 
 /**
  * Extrudes a 2D SDF into 3D along Z with half-thickness `halfThickness` and
- * 3D edge bevel `roundness` (in mm).
+ * 3D edge bevel `roundness` (in mm). 'limb' / 'eyes' / 'smile' are native 3D fields and
+ * bypass extrusion; `freehand` uses an inset bevel so its contour IS the silhouette.
+ * Optional side-profile params (front/back thickness + taper) switch to the profiled path;
+ * without them the original M2 arithmetic runs unchanged.
  */
 export function extrudeShape3D(
   shape: ShapeKind,
@@ -211,6 +309,19 @@ export function extrudeShape3D(
   pz: number,
   params: ShapeParams,
 ): number {
+  switch (shape) {
+    case 'limb':
+      return sdLimb3D(px, py, pz, params);
+    case 'eyes':
+      return sdEyes3D(px, py, pz, params);
+    case 'smile':
+      return sdSmile3D(px, py, pz, params);
+    default:
+      break;
+  }
+  if (shape === 'freehand' || hasSideProfile(params)) {
+    return extrudeProfiled(shape, px, py, pz, params);
+  }
   const bevel = Math.max(0, params.roundness);
   const d2 = evaluateShape2D(shape, px, py, params);
   // For shapes where roundness is already baked into 2D corners (roundedBox),

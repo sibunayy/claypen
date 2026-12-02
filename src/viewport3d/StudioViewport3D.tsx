@@ -1,9 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { DEFAULT_SCENE } from '../core/sdf/types';
+import { getCutOutWireframeParts, documentToSceneParts } from '../core/document/toSceneParts';
+import type { ScenePart } from '../core/sdf/types';
+import { useDocumentStore } from '../store/documentStore';
 import { useUIStore } from '../store/uiStore';
 import { measurePaneInsets, type PaneInsets } from '../ui/measureObstruction';
 import { StudioController } from './StudioController';
 import styles from './StudioViewport3D.module.css';
+
+/** Shallow identity comparison: the document compiler keeps ScenePart identity stable for untouched parts. */
+function sameParts(a: readonly ScenePart[], b: readonly ScenePart[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 export function StudioViewport3D() {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -21,7 +31,6 @@ export function StudioViewport3D() {
   const orientation = useUIStore((s) => s.orientation);
   const splitRatio = useUIStore((s) => s.splitRatio);
   const clayFinish = useUIStore((s) => s.clayFinish);
-  const setPickedPartId = useUIStore((s) => s.setPickedPartId);
 
   // Mount imperative WebGL2 StudioController after first paint so the warm-up
   // silhouette appears immediately without waiting for WebGL2 context creation.
@@ -39,9 +48,13 @@ export function StudioViewport3D() {
         controller = new StudioController({
           canvas,
           container: root,
-          initialFinish: useUIStore.getState().clayFinish,
+          initialFinish: useDocumentStore.getState().history.present.finish,
           onPickPart: (partId) => {
-            useUIStore.getState().setPickedPartId(partId);
+            useDocumentStore.getState().selectPart(partId);
+          },
+          onLongPressPart: (partId, x, y) => {
+            useDocumentStore.getState().selectPart(partId);
+            useUIStore.getState().openContextPill(partId, x, y);
           },
           onError: (msg) => {
             setBuildError(msg);
@@ -62,7 +75,12 @@ export function StudioViewport3D() {
         });
         controllerRef.current = controller;
         controller.setInsets(measurePaneInsets(root));
-        controller.setParts(DEFAULT_SCENE, true);
+        const state = useDocumentStore.getState();
+        controller.setParts(documentToSceneParts(state.history.present), true);
+        controller.setPickedPartId(state.selectedPartId);
+        controller.setCutOutGhost(
+          getCutOutWireframeParts(state.history.present, state.selectedPartId),
+        );
       } catch {
         setBuildError("Couldn't start the 3D studio");
       }
@@ -74,9 +92,49 @@ export function StudioViewport3D() {
       controller?.dispose();
       controllerRef.current = null;
     };
-  }, [setPickedPartId]);
+  }, []);
 
-  // Sync finish changes imperatively without re-meshing
+  // Live document -> 3D. Imperative subscription (no React re-render): only geometry-affecting
+  // changes (a different compiled part list) remesh; selection / finish / tool changes never do.
+  useEffect(() => {
+    let lastParts: readonly ScenePart[] = documentToSceneParts(
+      useDocumentStore.getState().history.present,
+    );
+    let lastGhost: readonly ScenePart[] = [];
+    let lastSelected: string | null = null;
+    let lastFinish = useDocumentStore.getState().history.present.finish;
+
+    return useDocumentStore.subscribe((state) => {
+      const controller = controllerRef.current;
+      if (!controller) return;
+      const doc = state.history.present;
+
+      const parts = documentToSceneParts(doc);
+      if (!sameParts(parts, lastParts)) {
+        lastParts = parts;
+        controller.setParts(parts, true, { reframe: false });
+      }
+
+      if (state.selectedPartId !== lastSelected) {
+        lastSelected = state.selectedPartId;
+        controller.setPickedPartId(lastSelected);
+      }
+
+      const ghost = getCutOutWireframeParts(doc, state.selectedPartId);
+      if (!sameParts(ghost, lastGhost)) {
+        lastGhost = ghost;
+        controller.setCutOutGhost(ghost);
+      }
+
+      if (doc.finish !== lastFinish) {
+        lastFinish = doc.finish;
+        controller.setFinish(doc.finish);
+      }
+    });
+  }, []);
+
+  // The Inspector writes finish through the UI store (bridge mirrors it into the document);
+  // apply it immediately too so the switch never waits on the bridge.
   useEffect(() => {
     controllerRef.current?.setFinish(clayFinish);
   }, [clayFinish]);

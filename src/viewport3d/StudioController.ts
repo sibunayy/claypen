@@ -6,10 +6,16 @@ import {
 } from '../core/mesher/surfaceNets';
 import { computeSceneBounds } from '../core/sdf/evaluate';
 import type { ScenePart } from '../core/sdf/types';
+import { FINISH_PRESETS, srgbToLinear, finishColour } from '../store/finishes';
 import type { ClayFinishId } from '../store/uiStore';
 import type { ChunksResponse, TransferredChunk } from '../worker/protocol';
 import { GeometryScheduler } from '../worker/scheduler';
+import { buildGhostGroup, disposeGhostGroup } from './cutOutGhost';
 import { applyFinishToMaterial, createClayMaterial } from './materials';
+
+/** Press-and-hold duration and drift tolerance for the 3D long-press context pill. */
+const LONG_PRESS_MS = 450;
+const LONG_PRESS_SLOP_PX = 6;
 
 export interface ViewportInsets {
   readonly top: number;
@@ -22,8 +28,14 @@ export interface StudioControllerOptions {
   readonly container: HTMLElement;
   readonly initialFinish: ClayFinishId;
   readonly onPickPart: (partId: string | null) => void;
+  readonly onLongPressPart?: (partId: string, clientX: number, clientY: number) => void;
   readonly onError?: (message: string | null) => void;
   readonly onFirstClay?: () => void;
+}
+
+export interface SetPartsOptions {
+  /** Re-fit the camera to the new clay. Defaults to true only for the very first call. */
+  readonly reframe?: boolean;
 }
 
 interface CachedChunk {
@@ -54,6 +66,7 @@ export class StudioController {
   private readonly canvas: HTMLCanvasElement;
   private readonly container: HTMLElement;
   private readonly onPickPart: (partId: string | null) => void;
+  private readonly onLongPressPart?: (partId: string, clientX: number, clientY: number) => void;
   private readonly onError?: (message: string | null) => void;
   private readonly onFirstClay?: () => void;
   private readonly scheduler = new GeometryScheduler();
@@ -88,6 +101,14 @@ export class StudioController {
   private pickedPartId: string | null = null;
   private currentParts: readonly ScenePart[] = [];
   private lastMeshedVoxelSize: number = DRAFT_VOXEL_SIZE;
+  /** True until the first clay has been framed; later edits never move the camera. */
+  private framing = true;
+  private ghostParts: readonly ScenePart[] = [];
+  private ghostGroup: THREE.Group | null = null;
+
+  // 3D long-press (opens the context pill)
+  private longPressTimer: number | null = null;
+  private longPressFired = false;
 
   private width = 600;
   private height = 400;
@@ -120,6 +141,7 @@ export class StudioController {
     this.canvas = options.canvas;
     this.container = options.container;
     this.onPickPart = options.onPickPart;
+    this.onLongPressPart = options.onLongPressPart;
     this.onError = options.onError;
     this.onFirstClay = options.onFirstClay;
     this.currentFinish = options.initialFinish;
@@ -376,19 +398,29 @@ export class StudioController {
     }
   }
 
-  setParts(parts: readonly ScenePart[], interactive: boolean = false): void {
+  setParts(
+    parts: readonly ScenePart[],
+    interactive: boolean = false,
+    options: SetPartsOptions = {},
+  ): void {
     this.currentParts = parts;
-    const bounds = computeSceneBounds(parts, 0);
-    const dx = (bounds.maxX - bounds.minX) * 0.5;
-    const dy = (bounds.maxY - bounds.minY) * 0.5;
-    const dz = (bounds.maxZ - bounds.minZ) * 0.5;
-    this.sceneRadius = Math.max(12, Math.hypot(dx, dy, dz));
-    this.target.set(
-      (bounds.minX + bounds.maxX) * 0.5,
-      Math.max(0, (bounds.minY + bounds.maxY) * 0.5),
-      (bounds.minZ + bounds.maxZ) * 0.5,
-    );
-    this.fitCameraToClearArea();
+    const reframe = options.reframe ?? this.framing;
+    if (reframe && parts.length > 0) {
+      const bounds = computeSceneBounds(parts, 0);
+      const dx = (bounds.maxX - bounds.minX) * 0.5;
+      const dy = (bounds.maxY - bounds.minY) * 0.5;
+      const dz = (bounds.maxZ - bounds.minZ) * 0.5;
+      this.sceneRadius = Math.max(12, Math.hypot(dx, dy, dz));
+      this.target.set(
+        (bounds.minX + bounds.maxX) * 0.5,
+        Math.max(0, (bounds.minY + bounds.maxY) * 0.5),
+        (bounds.minZ + bounds.maxZ) * 0.5,
+      );
+      this.framing = true;
+      this.fitCameraToClearArea();
+    } else if (parts.length > 0) {
+      this.framing = false;
+    }
 
     const voxelSize = interactive ? COARSE_VOXEL_SIZE : FINAL_VOXEL_SIZE;
     if (this.settleTimer !== null) {
@@ -462,7 +494,27 @@ export class StudioController {
     if (this.currentFinish === finish) return;
     this.currentFinish = finish;
     applyFinishToMaterial(this.material, finish);
+    // The finish also re-colours the baked vertex colours (no re-mesh needed).
+    this.refreshVertexColours();
     this.invalidate();
+  }
+
+  /** Shows (or clears) the translucent coral wireframe for the selected Cut Out part(s). */
+  setCutOutGhost(parts: readonly ScenePart[]): void {
+    this.ghostParts = parts;
+    this.rebuildGhost();
+    this.invalidate();
+  }
+
+  private rebuildGhost(): void {
+    if (this.ghostGroup) {
+      this.scene.remove(this.ghostGroup);
+      disposeGhostGroup(this.ghostGroup);
+      this.ghostGroup = null;
+    }
+    if (this.ghostParts.length === 0 || this.contextLost) return;
+    this.ghostGroup = buildGhostGroup(this.ghostParts);
+    this.scene.add(this.ghostGroup);
   }
 
   setInsets(insets: ViewportInsets): void {
@@ -577,7 +629,7 @@ export class StudioController {
         if (r2 > maxR2) maxR2 = r2;
       }
     }
-    if (maxR2 > 0) {
+    if (maxR2 > 0 && this.framing) {
       this.sceneRadius = Math.max(10, Math.sqrt(maxR2));
       this.fitCameraToClearArea();
     }
@@ -597,27 +649,37 @@ export class StudioController {
     }
   }
 
+  /**
+   * Bakes per-vertex colour: part colour (from the mesher, already smooth-blended across melts,
+   * pupils included) → finish transform → linear, × cavity shading × pick boost.
+   */
   private buildVertexColourArray(chunk: TransferredChunk): Float32Array {
     const count = chunk.cavity.length;
     const out = new Float32Array(count * 3);
     const pickedIdx =
       this.pickedPartId !== null ? this.partIdTable.indexOf(this.pickedPartId) : -1;
+    const spec = FINISH_PRESETS[this.currentFinish];
+    const src = chunk.colours;
+    const rgb: [number, number, number] = [0, 0, 0];
 
     for (let i = 0; i < count; i++) {
       const i3 = i * 3;
-      const cav = chunk.cavity[i] ?? 0;
-      // Material.color carries the finish tint; vertex colours bake subtle cavity + pick boost.
-      const cavFactor = 1 + cav * 0.22;
-      const pickBoost = pickedIdx >= 0 && chunk.partIds[i] === pickedIdx ? 0.14 : 0;
+      rgb[0] = src[i3] ?? 0.78;
+      rgb[1] = src[i3 + 1] ?? 0.4;
+      rgb[2] = src[i3 + 2] ?? 0.22;
+      const tinted = finishColour(spec, rgb);
 
-      const val = Math.min(1, Math.max(0, cavFactor + pickBoost));
-      out[i3] = val;
-      out[i3 + 1] = val;
-      out[i3 + 2] = val;
+      const cav = chunk.cavity[i] ?? 0;
+      const shade = 1 + cav * 0.22;
+      const pick = pickedIdx >= 0 && chunk.partIds[i] === pickedIdx ? 1.14 : 1;
+      const k = Math.max(0, shade) * pick;
+
+      out[i3] = Math.min(1, srgbToLinear(tinted[0]) * k);
+      out[i3 + 1] = Math.min(1, srgbToLinear(tinted[1]) * k);
+      out[i3 + 2] = Math.min(1, srgbToLinear(tinted[2]) * k);
     }
     return out;
   }
-
   private rebuildGpuChunks(): void {
     if (this.contextLost) return;
     for (let i = 0; i < this.cachedChunks.length; i++) {
@@ -665,13 +727,39 @@ export class StudioController {
     if (this.activePointers.size === 1) {
       this.pointerDownPos = { x: e.clientX, y: e.clientY };
       this.pointerMoved = false;
+      this.longPressFired = false;
       this.velTheta = 0;
       this.velPhi = 0;
+      this.startLongPressTimer(e.pointerId);
     } else if (this.activePointers.size === 2) {
+      this.cancelLongPressTimer();
       this.pointerMoved = true;
       this.lastPinchDist = this.computePinchDist();
     }
   };
+
+  private startLongPressTimer(pointerId: number): void {
+    this.cancelLongPressTimer();
+    if (!this.onLongPressPart) return;
+    this.longPressTimer = window.setTimeout(() => {
+      this.longPressTimer = null;
+      const pt = this.activePointers.get(pointerId);
+      if (this.disposed || !pt || this.activePointers.size !== 1 || this.pointerMoved) return;
+      const partId = this.raycastPartId(pt.x, pt.y);
+      if (partId === null) return;
+      this.longPressFired = true;
+      this.setPickedPartId(partId);
+      this.onPickPart(partId);
+      this.onLongPressPart?.(partId, pt.x, pt.y);
+    }, LONG_PRESS_MS);
+  }
+
+  private cancelLongPressTimer(): void {
+    if (this.longPressTimer !== null) {
+      window.clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+  }
 
   private handlePointerMove = (e: PointerEvent): void => {
     const prev = this.activePointers.get(e.pointerId);
@@ -686,6 +774,15 @@ export class StudioController {
         this.pointerDownPos &&
         Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y) > 5
       ) {
+        this.pointerMoved = true;
+      }
+      if (
+        this.longPressTimer !== null &&
+        this.pointerDownPos &&
+        Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y) >
+          LONG_PRESS_SLOP_PX
+      ) {
+        this.cancelLongPressTimer();
         this.pointerMoved = true;
       }
       const rotSpeed = 0.0075;
@@ -721,14 +818,16 @@ export class StudioController {
       // Ignore
     }
     const wasSingle = this.activePointers.size === 1;
+    this.cancelLongPressTimer();
     this.activePointers.delete(e.pointerId);
     if (this.activePointers.size < 2) {
       this.lastPinchDist = null;
     }
 
-    if (wasSingle && !this.pointerMoved && this.pointerDownPos) {
+    if (wasSingle && !this.pointerMoved && this.pointerDownPos && !this.longPressFired) {
       this.pickAtClientPos(e.clientX, e.clientY);
     }
+    if (this.activePointers.size === 0) this.longPressFired = false;
     if (this.activePointers.size === 0) {
       this.pointerDownPos = null;
     }
@@ -749,9 +848,10 @@ export class StudioController {
     return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
   }
 
-  private pickAtClientPos(clientX: number, clientY: number): void {
+  /** Stable `partId` under a client-space point, or null for empty space. */
+  private raycastPartId(clientX: number, clientY: number): string | null {
     const rect = this.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
+    if (rect.width <= 0 || rect.height <= 0) return null;
     const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
     const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
 
@@ -765,27 +865,29 @@ export class StudioController {
       if (m) meshes.push(m);
     }
 
-    const hits = raycaster.intersectObjects(meshes, false);
-    const hit = hits[0];
-    if (!hit || !hit.face) {
-      this.setPickedPartId(null);
-      this.onPickPart(null);
-      return;
-    }
-
+    const hit = raycaster.intersectObjects(meshes, false)[0];
+    if (!hit || !hit.face) return null;
     const chunkIdx = (hit.object.userData as { chunkIndex?: number }).chunkIndex;
     const entry = chunkIdx !== undefined ? this.cachedChunks[chunkIdx] : undefined;
-    if (!entry) return;
-
+    if (!entry) return null;
     const partIndex = entry.data.partIds[hit.face.a] ?? 0;
-    const partId = this.partIdTable[partIndex] ?? null;
+    return this.partIdTable[partIndex] ?? null;
+  }
+
+  private pickAtClientPos(clientX: number, clientY: number): void {
+    const partId = this.raycastPartId(clientX, clientY);
     this.setPickedPartId(partId);
     this.onPickPart(partId);
   }
-
   private handleContextLost = (e: Event): void => {
     e.preventDefault();
     this.contextLost = true;
+    this.cancelLongPressTimer();
+    if (this.ghostGroup) {
+      this.scene.remove(this.ghostGroup);
+      disposeGhostGroup(this.ghostGroup);
+      this.ghostGroup = null;
+    }
     this.disposeChunkMeshes();
     this.envRT?.dispose();
     this.envRT = null;
@@ -842,6 +944,7 @@ export class StudioController {
 
     this.buildStudioEnvironment();
     this.rebuildGpuChunks();
+    this.rebuildGhost();
     this.invalidate();
   };
 
@@ -905,8 +1008,14 @@ export class StudioController {
     }
     this.resizeObserver.disconnect();
     this.unbindEvents();
+    this.cancelLongPressTimer();
     this.scheduler.dispose();
     this.disposeChunkMeshes();
+    if (this.ghostGroup) {
+      this.scene.remove(this.ghostGroup);
+      disposeGhostGroup(this.ghostGroup);
+      this.ghostGroup = null;
+    }
     this.material.dispose();
     this.envRT?.dispose();
     this.envRT = null;

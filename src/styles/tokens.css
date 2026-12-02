@@ -75,6 +75,10 @@
   --accent-soft: rgba(210, 112, 63, 0.20);
   --accent-text: #12100E;
 
+  /* Cut Out: the one non-accent signal colour (dashed outline in 2D, ghost in 3D) */
+  --cutout: #E05A47;
+  --cutout-soft: rgba(224, 90, 71, 0.20);
+
   --slider-track: rgba(255, 255, 255, 0.14);
   --slider-fill: var(--accent);
   --slider-thumb: #F3F3F5;
@@ -126,6 +130,9 @@
   --accent-soft: rgba(184, 91, 43, 0.15);
   --accent-text: #FFFFFF;
 
+  --cutout: #E05A47;
+  --cutout-soft: rgba(224, 90, 71, 0.14);
+
   --slider-track: rgba(20, 18, 16, 0.14);
   --slider-fill: var(--accent);
   --slider-thumb: #FFFFFF;
@@ -176,6 +183,9 @@
     --accent: #B85B2B;
     --accent-soft: rgba(184, 91, 43, 0.15);
     --accent-text: #FFFFFF;
+
+    --cutout: #E05A47;
+    --cutout-soft: rgba(224, 90, 71, 0.14);
 
     --slider-track: rgba(20, 18, 16, 0.14);
     --slider-fill: var(--accent);

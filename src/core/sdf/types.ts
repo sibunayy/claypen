@@ -10,14 +10,32 @@ export type ShapeKind =
   | 'capsule'
   | 'triangle'
   | 'drop'
+  | 'moon'
+  | 'freehand'
+  | 'limb'
+  | 'eyes'
+  | 'smile';
+
+/** The 9 parametric 2D shape kinds (convertible to an editable reehand contour). */
+export type ParametricShapeKind =
+  | 'circle'
+  | 'roundedBox'
+  | 'star'
+  | 'heart'
+  | 'egg'
+  | 'capsule'
+  | 'triangle'
+  | 'drop'
   | 'moon';
+
+export type SmileMode = 'ribbon' | 'crease';
 
 export type PartOperation = 'add' | 'subtract';
 
 export interface PartTransform {
   /** World translation in mm (Y up, Y=0 is build plate floor). */
   position: readonly [number, number, number];
-  /** Euler XYZ rotation in radians. */
+  /** Euler rotation in radians, composed as R = Rz · Ry · Rx (matches ops.ts:toLocalPoint). */
   rotation: readonly [number, number, number];
   /** Non-uniform scale factors (must be > 0). */
   scale: readonly [number, number, number];
@@ -40,6 +58,49 @@ export interface ShapeParams {
   innerRadius?: number;
   /** Moon inner cutout X offset in mm. */
   cutOffset?: number;
+
+  // --- Side thickness profiling (all optional; omitted = M2 behaviour, byte-identical) ---
+  /** Front (+Z) silhouette taper in -0.5..0.5 (positive narrows toward the front face). */
+  frontTaper?: number;
+  /** Back (-Z) silhouette taper in -0.5..0.5 (positive narrows toward the back face). */
+  backTaper?: number;
+  /** Front (+Z) half-thickness in mm (falls back to halfThickness). */
+  frontThickness?: number;
+  /** Back (-Z) half-thickness in mm (falls back to halfThickness). */
+  backThickness?: number;
+
+  // --- 'freehand' ---
+  /** Closed simple polygon in mm, local XY (any winding; cleaned to CCW by the tools). */
+  contour?: readonly (readonly [number, number])[];
+
+  // --- 'limb' ---
+  /** Spine polyline in mm, local XYZ. */
+  spine?: readonly (readonly [number, number, number])[];
+  /** Tube DIAMETER at the first spine point, mm. */
+  startThickness?: number;
+  /** Tube DIAMETER at the last spine point, mm. */
+  endThickness?: number;
+  /** Round (default) or flat end caps. */
+  roundCaps?: boolean;
+
+  // --- 'eyes' ---
+  /** Distance between the two eye centres, mm. */
+  eyeSpacing?: number;
+  /** Eye radius, mm. */
+  eyeRadius?: number;
+  /** How far the eye centre sinks behind the local Z = 0 surface plane, mm (negative protrudes). */
+  eyeInset?: number;
+  /** Optional pupil/iris colour painted on the front of each eye. */
+  pupilColour?: readonly [number, number, number];
+
+  // --- 'smile' ---
+  smileStart?: readonly [number, number, number];
+  smileControl?: readonly [number, number, number];
+  smileEnd?: readonly [number, number, number];
+  /** Tube DIAMETER of the smile stroke, mm. */
+  smileThickness?: number;
+  /** ibbon = raised clay (add), crease = carved groove (subtract). */
+  smileMode?: SmileMode;
 }
 
 export interface ScenePart {

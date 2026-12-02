@@ -32,6 +32,13 @@ export type Tool2DId = 'select' | 'draw' | 'shape' | 'limb' | 'eyes' | 'smile' |
 export type Tool3DId = 'orbit' | 'pull' | 'push' | 'smooth' | 'grab' | 'groove' | 'paint' | 'transform';
 export type ClayFinishId = 'matte' | 'glossy' | 'pastel' | 'ceramic';
 
+/** Floating part-actions pill (long-press in 2D or 3D). Client coordinates in CSS px. */
+export interface ContextPillState {
+  partId: string;
+  x: number;
+  y: number;
+}
+
 export interface UIState {
   viewMode: ViewMode;
   compactFocus: '2d' | '3d';
@@ -51,6 +58,7 @@ export interface UIState {
   systemReduceTransparency: boolean;
   reduceTransparency: boolean;
   settingsOpen: boolean;
+  contextPill: ContextPillState | null;
 
   setViewMode: (mode: ViewMode) => void;
   setCompactFocus: (focus: '2d' | '3d') => void;
@@ -70,6 +78,8 @@ export interface UIState {
   setReduceTransparency: (reduce: boolean) => void;
   setSystemReduceTransparency: (reduce: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  openContextPill: (partId: string, x: number, y: number) => void;
+  closeContextPill: () => void;
 }
 
 const initialOverride = loadReduceTransparencyOverride();
@@ -94,6 +104,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   systemReduceTransparency: initialSystemRT,
   reduceTransparency: initialOverride ?? initialSystemRT,
   settingsOpen: false,
+  contextPill: null,
 
   setViewMode: (mode) =>
     set((state) => {
@@ -164,4 +175,6 @@ export const useUIStore = create<UIState>((set, get) => ({
   },
 
   setSettingsOpen: (open) => set({ settingsOpen: open }),
+  openContextPill: (partId, x, y) => set({ contextPill: { partId, x, y } }),
+  closeContextPill: () => set((s) => (s.contextPill === null ? s : { contextPill: null })),
 }));

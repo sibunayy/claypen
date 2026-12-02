@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { canRedo, canUndo, peekRedoLabel, peekUndoLabel } from '../core/history/history';
+import { useDocumentStore } from '../store/documentStore';
 import { useUIStore } from '../store/uiStore';
 import type { ViewMode } from '../store/splitMath';
 import {
@@ -16,13 +18,19 @@ export function TopBar() {
   const viewMode = useUIStore((s) => s.viewMode);
   const compact = useUIStore((s) => s.compact);
   const compactFocus = useUIStore((s) => s.compactFocus);
-  const projectTitle = useUIStore((s) => s.projectTitle);
+  const projectTitle = useDocumentStore((s) => s.history.present.title);
+  const undoable = useDocumentStore((s) => canUndo(s.history));
+  const redoable = useDocumentStore((s) => canRedo(s.history));
+  const undoLabel = useDocumentStore((s) => peekUndoLabel(s.history));
+  const redoLabel = useDocumentStore((s) => peekRedoLabel(s.history));
+  const undo = useDocumentStore((s) => s.undo);
+  const redo = useDocumentStore((s) => s.redo);
+  const setProjectTitle = useDocumentStore((s) => s.setTitle);
   const panelOpen = useUIStore((s) => s.panelOpen);
   const bottomSheetSnap = useUIStore((s) => s.bottomSheetSnap);
 
   const setViewMode = useUIStore((s) => s.setViewMode);
   const setCompactFocus = useUIStore((s) => s.setCompactFocus);
-  const setProjectTitle = useUIStore((s) => s.setProjectTitle);
   const togglePanel = useUIStore((s) => s.togglePanel);
   const setBottomSheetSnap = useUIStore((s) => s.setBottomSheetSnap);
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
@@ -114,21 +122,25 @@ export function TopBar() {
             <div className={styles.iconGroup}>
               <button
                 type="button"
-                className={`${styles.iconButton} ${styles.inactive}`}
-                aria-disabled="true"
+                className={`${styles.iconButton} ${undoable ? '' : styles.inactive}`}
+                aria-disabled={!undoable}
                 aria-label="Undo"
-                tabIndex={-1}
-                title="Undo (coming in Milestone 3)"
+                tabIndex={undoable ? 0 : -1}
+                title={undoLabel ? `Undo ${undoLabel}` : 'Undo'}
+                onClick={() => undoable && undo()}
+                data-testid="undo-button"
               >
                 <IconUndo />
               </button>
               <button
                 type="button"
-                className={`${styles.iconButton} ${styles.inactive}`}
-                aria-disabled="true"
+                className={`${styles.iconButton} ${redoable ? '' : styles.inactive}`}
+                aria-disabled={!redoable}
                 aria-label="Redo"
-                tabIndex={-1}
-                title="Redo (coming in Milestone 3)"
+                tabIndex={redoable ? 0 : -1}
+                title={redoLabel ? `Redo ${redoLabel}` : 'Redo'}
+                onClick={() => redoable && redo()}
+                data-testid="redo-button"
               >
                 <IconRedo />
               </button>

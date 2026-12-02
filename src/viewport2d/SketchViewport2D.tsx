@@ -1,11 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
+import { useDocumentStore, type View2D } from '../store/documentStore';
 import { useUIStore } from '../store/uiStore';
-import { measurePaneInsets, type PaneInsets } from '../ui/measureObstruction';
+import { IconFrontView, IconSideView } from '../ui/Icons';
+import { measureBottomInset, measurePaneInsets, type PaneInsets } from '../ui/measureObstruction';
+import { SketchController } from './SketchController';
 import styles from './SketchViewport2D.module.css';
 
+const VIEWS: ReadonlyArray<{ id: View2D; label: string; axes: string }> = [
+  { id: 'front', label: 'Front', axes: 'XY' },
+  { id: 'side', label: 'Side', axes: 'ZY' },
+];
+
+/**
+ * Thin React shell around the imperative `SketchController`. React renders the view switcher
+ * only; the canvas, gestures and drawing never go through React state.
+ */
 export function SketchViewport2D() {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const controllerRef = useRef<SketchController | null>(null);
 
   const panelOpen = useUIStore((s) => s.panelOpen);
   const compact = useUIStore((s) => s.compact);
@@ -13,6 +26,9 @@ export function SketchViewport2D() {
   const compactFocus = useUIStore((s) => s.compactFocus);
   const orientation = useUIStore((s) => s.orientation);
   const splitRatio = useUIStore((s) => s.splitRatio);
+  const bottomSheetSnap = useUIStore((s) => s.bottomSheetSnap);
+  const activeView = useDocumentStore((s) => s.activeView2d);
+  const setActiveView = useDocumentStore((s) => s.setActiveView2d);
 
   const [insets, setInsets] = useState<PaneInsets>({ top: 0, right: 0, left: 0 });
 
@@ -20,135 +36,94 @@ export function SketchViewport2D() {
     const container = containerRef.current;
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
-
-    const draw = () => {
-      const rect = container.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const targetW = Math.round(rect.width * dpr);
-      const targetH = Math.round(rect.height * dpr);
-
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
-      }
-
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      ctx.save();
-      ctx.scale(dpr, dpr);
-
-      const cs = getComputedStyle(document.documentElement);
-      const bg = cs.getPropertyValue('--bg-sketch').trim() || '#131417';
-      const dotColor = cs.getPropertyValue('--sketch-dot').trim() || 'rgba(255,255,255,0.12)';
-      const axisColor = cs.getPropertyValue('--sketch-axis').trim() || 'rgba(255,255,255,0.08)';
-
-      const w = rect.width;
-      const h = rect.height;
-      const cx = w / 2;
-
-      // Ground
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, w, h);
-
-      // Faint dot grid centred on canvas
-      const step = 24;
-      const offsetX = cx % step;
-      const offsetY = (h / 2) % step;
-      ctx.fillStyle = dotColor;
-      for (let x = offsetX; x < w; x += step) {
-        for (let y = offsetY; y < h; y += step) {
-          ctx.beginPath();
-          ctx.arc(x, y, 1, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-
-      // Subtle symmetry axis (X = 0)
-      ctx.strokeStyle = axisColor;
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 6]);
-      ctx.beginPath();
-      ctx.moveTo(cx, 0);
-      ctx.lineTo(cx, h);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.restore();
-    };
-
-    draw();
-
-    const resizeObserver = new ResizeObserver(() => {
-      draw();
-    });
-    resizeObserver.observe(container);
-
-    const themeObserver = new MutationObserver(() => {
-      draw();
-    });
-    themeObserver.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-theme', 'data-reduce-transparency'],
-    });
-
-    const mediaQuery = window.matchMedia('(prefers-color-scheme: light)');
-    mediaQuery.addEventListener('change', draw);
-
+    const controller = new SketchController({ canvas, container });
+    controllerRef.current = controller;
+    controller.setInsets({ ...measurePaneInsets(container), bottom: measureBottomInset(container) });
     return () => {
-      resizeObserver.disconnect();
-      themeObserver.disconnect();
-      mediaQuery.removeEventListener('change', draw);
+      controller.dispose();
+      controllerRef.current = null;
     };
   }, []);
 
+  // Keep the camera centred in the unobstructed area as chrome moves.
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
     const update = () => {
       const next = measurePaneInsets(el);
+      controllerRef.current?.setInsets({ ...next, bottom: measureBottomInset(el) });
       setInsets((prev) =>
         prev.top === next.top && prev.right === next.right && prev.left === next.left ? prev : next,
       );
     };
 
     const id = requestAnimationFrame(update);
+    // The sheet animates its height; measure again once it has settled.
+    const settle = window.setTimeout(update, 320);
     const observer = new ResizeObserver(update);
     observer.observe(el);
 
     return () => {
       cancelAnimationFrame(id);
+      window.clearTimeout(settle);
       observer.disconnect();
     };
-  }, [panelOpen, compact, viewMode, compactFocus, orientation, splitRatio]);
+  }, [panelOpen, compact, viewMode, compactFocus, orientation, splitRatio, bottomSheetSnap]);
+
+  const axes = activeView === 'front' ? 'XY' : 'ZY';
+  const switcherTop = insets.top > 0 ? insets.top : 16;
 
   return (
     <div ref={containerRef} className={styles.root} data-testid="sketch-pane">
       <canvas
         ref={canvasRef}
         className={styles.canvas}
+        data-testid="sketch-canvas"
         role="img"
-        aria-label="2D Sketch Canvas — empty front view plate"
+        aria-label={`2D sketch canvas, ${activeView} view`}
       />
 
       <div
-        className={styles.stageOverlay}
+        className={styles.switcherRow}
         style={{
-          paddingTop: `calc(var(--safe-top) + ${insets.top}px)`,
-          paddingRight: `calc(var(--safe-right) + ${insets.right}px)`,
+          top: `calc(var(--safe-top) + ${switcherTop}px)`,
           paddingLeft: `calc(var(--safe-left) + ${insets.left}px)`,
+          paddingRight: `calc(var(--safe-right) + ${insets.right}px)`,
         }}
-        aria-hidden="true"
       >
-        <div className={styles.guideRing} />
-        <p className={styles.hintTitle}>Sketch a shape</p>
-        <p className={`${styles.hintSub} tabular-nums`}>Front view · 100 mm plate</p>
+        <div className={styles.switcher} role="radiogroup" aria-label="2D view">
+          {VIEWS.map((v) => {
+            const active = activeView === v.id;
+            return (
+              <button
+                key={v.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                tabIndex={active ? 0 : -1}
+                className={`${styles.viewBtn} ${active ? styles.viewBtnActive : ''}`}
+                onClick={() => setActiveView(v.id)}
+                title={`${v.label} view (${v.axes})`}
+              >
+                {v.id === 'front' ? <IconFrontView /> : <IconSideView />}
+                <span>{v.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          className={styles.fitBtn}
+          onClick={() => controllerRef.current?.fit()}
+          aria-label="Fit sketch to view"
+          title="Fit to view"
+        >
+          Fit
+        </button>
       </div>
 
-      <div className={`${styles.viewCaption} tabular-nums`}>2D Sketch · XY · 100 mm</div>
+      <div className={`${styles.viewCaption} tabular-nums`}>2D Sketch · {axes} · 100 mm</div>
     </div>
   );
 }

@@ -92,10 +92,9 @@ export function ToolRail() {
                   key={tool.id}
                   type="button"
                   className={`${styles.toolButton} ${active ? styles.toolActive : ''}`}
-                  aria-label={`${tool.label} (arrives in Milestone 3)`}
+                  aria-label={tool.label}
                   aria-pressed={active}
-                  aria-disabled="true"
-                  title={`${tool.label} (arrives in Milestone 3)`}
+                  title={tool.label}
                   onClick={() => setActiveTool2d(tool.id)}
                 >
                   {tool.icon}

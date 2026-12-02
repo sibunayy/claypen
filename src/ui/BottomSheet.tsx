@@ -93,6 +93,7 @@ export function BottomSheet() {
       className={`${styles.sheet} ${dragFraction !== null ? styles.dragging : ''}`}
       style={{ height: `${Math.round(currentFraction * 100)}%` }}
       aria-label="Inspector and Layers"
+      data-bottom-sheet="true"
     >
       <div
         className={styles.handleZone}

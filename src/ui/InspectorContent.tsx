@@ -1,17 +1,20 @@
 import { useRef } from 'react';
-import { FINISH_PRESETS } from '../store/finishes';
-import { useUIStore, type ClayFinishId } from '../store/uiStore';
-import { IconPlus } from './Icons';
+import { selectSelectedPart, useDocumentStore } from '../store/documentStore';
+import { useUIStore } from '../store/uiStore';
+import { FinishSection } from './inspector/FinishSection';
+import { LayersPanel } from './inspector/LayersPanel';
+import { NothingSelected, PartInspector } from './inspector/PartInspector';
 import styles from './InspectorContent.module.css';
 
-const FINISH_LIST: readonly ClayFinishId[] = ['matte', 'glossy', 'pastel', 'ceramic'];
-
+/**
+ * The ONE Inspector. Rendered unchanged by the desktop RightPanel and the compact BottomSheet.
+ * Inspector tab: contextual sections for the selected part, then the always-available Finish.
+ * Layers tab: the real part list.
+ */
 export function InspectorContent() {
   const inspectorTab = useUIStore((s) => s.inspectorTab);
   const setInspectorTab = useUIStore((s) => s.setInspectorTab);
-  const clayFinish = useUIStore((s) => s.clayFinish);
-  const setClayFinish = useUIStore((s) => s.setClayFinish);
-  const pickedPartId = useUIStore((s) => s.pickedPartId);
+  const part = useDocumentStore(selectSelectedPart);
 
   const inspectorTabRef = useRef<HTMLButtonElement>(null);
   const layersTabRef = useRef<HTMLButtonElement>(null);
@@ -79,75 +82,11 @@ export function InspectorContent() {
       >
         {inspectorTab === 'inspector' ? (
           <div className={styles.inspectorSections}>
-            <div className={styles.section}>
-              <div className={styles.sectionHeader}>
-                <span className={styles.sectionLabel} id="finish-label">
-                  Finish
-                </span>
-                <span className={styles.sectionValue}>
-                  {FINISH_PRESETS[clayFinish].label}
-                </span>
-              </div>
-              <div className={styles.finishGrid} role="radiogroup" aria-labelledby="finish-label">
-                {FINISH_LIST.map((id) => {
-                  const preset = FINISH_PRESETS[id];
-                  const selected = clayFinish === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      className={`${styles.finishChip} ${selected ? styles.finishChipActive : ''}`}
-                      onClick={() => setClayFinish(id)}
-                    >
-                      <span
-                        className={styles.swatch}
-                        style={{ backgroundColor: preset.swatchHex }}
-                        aria-hidden="true"
-                      />
-                      <span className={styles.finishLabel}>{preset.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className={styles.emptyInspector}>
-              {pickedPartId ? (
-                <>
-                  <p className={styles.emptyTitle}>Picked part</p>
-                  <p className={styles.pickedPill}>{pickedPartId}</p>
-                </>
-              ) : (
-                <>
-                  <p className={styles.emptyTitle}>Nothing selected</p>
-                  <p className={styles.emptyHint}>
-                    Select a shape to see its roundness, thickness and colour
-                  </p>
-                </>
-              )}
-            </div>
+            {part ? <PartInspector part={part} /> : <NothingSelected />}
+            <FinishSection />
           </div>
         ) : (
-          <div className={styles.layersTree}>
-            <div className={styles.layersHeader}>
-              <span className={styles.layersTitle}>Scene</span>
-              <button
-                type="button"
-                className={styles.addBtn}
-                aria-disabled="true"
-                tabIndex={-1}
-                title="Add layer (coming in Milestone 3)"
-              >
-                <IconPlus width={16} height={16} />
-                <span>Add</span>
-              </button>
-            </div>
-            <div className={styles.layersEmpty}>
-              <p className={styles.emptyHint}>No shapes yet</p>
-            </div>
-          </div>
+          <LayersPanel />
         )}
       </div>
     </div>

@@ -69,3 +69,17 @@ export function measurePaneInsets(paneEl: HTMLElement | null): PaneInsets {
     left: Math.round(left),
   };
 }
+
+/**
+ * How far the compact bottom sheet covers the bottom of a pane (px). Used by the 2D sketch so
+ * the plate stays inside the visible area while the Inspector sheet is open.
+ */
+export function measureBottomInset(paneEl: HTMLElement | null): number {
+  if (!paneEl) return 0;
+  const sheet = document.querySelector<HTMLElement>('[data-bottom-sheet="true"]');
+  if (!sheet) return 0;
+  const pane = paneEl.getBoundingClientRect();
+  const r = sheet.getBoundingClientRect();
+  if (pane.height <= 0 || !overlapsHorizontally(r, pane) || !overlapsVertically(r, pane)) return 0;
+  return Math.round(Math.max(0, Math.min(pane.height * 0.6, pane.bottom - r.top + 12)));
+}

@@ -28,7 +28,7 @@ Three grounds, chosen by what the pane shows, not by nesting.
 | `--bg-sketch` | `#131417` | `#FFFFFF` | 2D pane ground |
 | `--bg-studio-start` | `#191A1D` | `#E8E6E2` | 3D pane gradient start (`165deg`) |
 | `--bg-studio-end` | `#0B0C0E` | `#DCD9D4` | 3D pane gradient end |
-| `--studio-spotlight` | `rgba(255,255,255,0.035)` | `rgba(20,18,16,0.055)` | Radial 3D backdrop behind clay |
+| `--studio-spotlight` | `rgba(255,255,255,0.035)` | `rgba(20,18,16,0.08)` | Radial 3D backdrop behind clay |
 | `--sketch-dot` | `rgba(255,255,255,0.12)` | `rgba(20,18,16,0.13)` | 2D dot grid |
 | `--sketch-axis` | `rgba(255,255,255,0.08)` | `rgba(20,18,16,0.09)` | 2D symmetry axis |
 
@@ -159,9 +159,34 @@ Accent marks **active or selected, and nothing else**. In the build that means: 
 | `--clay-shadow` | `#7D3B1D` | `#7A3718` |
 | `--clay-floor-shadow` | `rgba(12,8,6,0.42)` | `rgba(68,36,18,0.18)` |
 
-Currently consumed only by the placeholder lump (`StudioViewport3D`): a radial gradient at `cx 38% / cy 32%` across highlight → mid at 56 % → shadow, plus a fractal-noise grain at `baseFrequency 0.72`, 2 octaves, 4.5 % alpha, and an elliptical floor shadow blurred 8 px.
+These tokens no longer paint the 3D pane — the clay is a lit 3D material now. They survive in the first-paint warm-up silhouette (`StudioViewport3D`): a radial gradient at `cx 38% / cy 32%` across highlight → mid at 56 % → shadow, over an elliptical `--clay-floor-shadow` blur of 8 px. The fractal-noise grain is gone.
 
-Rule for Milestone 2: **the clay may be the most saturated thing on screen; the chrome may not.** If a new UI colour competes with `--clay-mid`, it is wrong.
+Rule: **the clay may be the most saturated thing on screen; the chrome may not.** If a new UI colour competes with `--clay-mid`, it is wrong.
+
+### Clay finishes
+
+Four finishes ship, defined once in `src/store/finishes.ts`. Colour pipeline: **part colour → `finishColour()` → vertex colour**. The mesher already blends each part's chosen colour (and eye pupil colours) across melted joins into `TransferredChunk.colours`; `StudioController` runs every vertex through the active finish, converts sRGB → linear, then multiplies cavity shading (`1 + cavity × 0.22`) and the picked-part boost (×1.14). The single `MeshPhysicalMaterial` tint is neutral white, so Terracotta, Sky, Sage, Berry and Charcoal parts all render as chosen, and each finish still reads differently. Lift and bisque fade out for very dark colours so charcoal bodies and pupils stay accurate.
+
+| Id | Label | Swatch (default clay) | Colour transform | Roughness | Clearcoat / roughness | Env map |
+|---|---|---|---|---|---|---|
+| `matte` | Matte Clay | `#C86738` | identity (natural rich clay) | `0.86` | `0` / `0` | `0.45` |
+| `glossy` | Glossy Toy | `#E67037` | saturation ×1.22, lift 5 %, gain ×1.05 | `0.22` | `0.85` / `0.12` | `1.15` |
+| `pastel` | Soft Pastel | `#D1AA97` | saturation ×0.70, lift 42 % | `0.94` | `0` / `0` | `0.35` |
+| `ceramic` | Ceramic / Chalk | `#AE8E7B` | saturation ×0.45, bisque 28 %, lift 6 %, gain ×0.98 | `0.60` | `0.18` / `0.35` | `0.45` |
+
+Changing finish re-bakes vertex colours in place and updates the material — it never re-meshes. `swatchHex` is the finish applied to the default clay colour (a unit test keeps them equal), so the Inspector dot previews exactly what the clay will look like. Metalness is `0` throughout.
+### Studio lighting and grounding
+
+The 3D pane is a real WebGL2 render (`StudioController`), not a picture of one. There is no post-processing pass: the look is lights, material, environment and tone mapping only.
+
+- **Key:** warm directional (`0xFFF2E4`, `1.9`) from upper-left, the only shadow caster.
+- **Fill:** hemisphere (`0xF6F7FA` sky, `0x5C524A ground`, `1.1`) so undersides never go black.
+- **Rim:** cool directional (`0xC4DCFF`, `1.35`) from behind-right, separating clay from the backdrop.
+- **Environment:** a 64 × 32 procedural equirect — warm upper sky, cool floor bounce, soft upper-left softbox — run through `PMREMGenerator`. This is what makes Glossy Toy read as glossy; without it, clearcoat has nothing to reflect.
+- **Tone mapping:** `ACESFilmicToneMapping` at `1.05` exposure, sRGB output, `PCFShadowMap`, pixel ratio capped at `2`.
+- **Grounding:** a 100 × 100 mm `ShadowMaterial` catcher at `y = 0` (opacity `0.1`, 2048² map, radius `8`) plus a separate soft radial contact gradient (92 × 74 plane, canvas texture, `depthWrite: false`, `y = 0.05`). Two layers on purpose: the map gives direction, the gradient gives softness.
+- **Cavity:** baked into vertex colours at `1 + cavity × 0.22`, with a `+0.14` boost on the picked part. Cavity itself is a one-ring Laplacian with two smoothing passes, computed in the mesher. No SSAO, no screen-space effects.
+
 
 ---
 
@@ -251,7 +276,8 @@ Persisted keys: `claypen.splitRatio`, `claypen.theme`, `claypen.reduceTransparen
 | Switch | 52 × 32, 26 px thumb | 52 × 32 |
 | Divider | 1 px line | **32 px** strip centred on the line, `cursor: col-resize` / `row-resize` |
 | Sheet handle | 36 px tall zone, 40 × 5 pill | 36 |
-| Layer "Add" | height 32 | 32 (disabled today) |
+| Layer row | 44 high | 44 (eye / lock / delete buttons are 44 × 44) |
+| Add Shape | height 44 | 44 |
 
 The 44 px floor applies to anything pressable. Segmented buttons are the sanctioned exception because they sit inside a 3 px-padded pill that brings the composite target to 44.
 
@@ -279,7 +305,7 @@ From `src/ui/Icons.tsx`, one shared `baseProps`:
 - Two icons knock out a filled circle with `fill="var(--bg-app)"` (`IconSettings` knobs, `IconReshape` handles). That is a real limitation — see [Known gaps](#13-known-gaps).
 - A new tool needs: an export in `Icons.tsx`, an id in the `Tool2DId` / `Tool3DId` union, an entry in `TOOLS_2D` / `TOOLS_3D` in `ToolRail.tsx` with a plain-English label. Active state, tooltip, and aria come free.
 
-Shipped 2D tools: Select, Draw, Shapes, Limb, Eyes, Smile, Reshape.
+Shipped 2D tools (all live since Milestone 3): Select, Draw, Shapes, Limb, Eyes, Smile, Reshape. M3 also adds the Front / Side view icons, Cut Out, Mirror X, eye, lock, trash, duplicate, folder, chevrons, sliders, convert, and the nine shape icons for the Shape picker.
 Shipped 3D tools: Orbit, Pull Clay, Push Clay, Smooth, Grab, Groove, Paint, Transform.
 
 ---
@@ -316,6 +342,8 @@ Stage content is centred in the **measured unobstructed rectangle**, not in the 
 3. If a left rail is present with no right panel, a matching 20 px right gutter is added so the subject sits in the clear area rather than hugging one edge.
 4. The pane pads by safe area + inset and eases the padding over `--duration-normal`, so opening the inspector slides the clay aside instead of making it jump.
 5. Re-measurement is triggered by mode, orientation, split ratio, panel state, compact state, and any resize.
+
+The 3D camera fits the same rectangle in world space. `fitCameraToClearArea` treats the clear area as the frame, reserves a **24 px** margin on every edge, fills at most 72 % of it, and shifts the projection with `camera.setViewOffset` so the clay sits in the clear area rather than the pane centre. Pinch or wheel zoom sets `userZoomed` and stops the auto-fit from fighting the user.
 
 **Consequence for new stages:** any content you centre must respect the same insets. If you add a new floating surface (a brush HUD, a colour picker), add it to the measurement or accept that marks will be drawn underneath it. There is no generic "register chrome" API yet — that is a gap.
 
@@ -375,7 +403,9 @@ Shipped copy, as calibration:
 | Inspector empty | "Nothing selected" / "Select a shape to see its roundedness, thickness and colour" |
 | Layers empty | "Scene" / "No shapes yet" |
 | Transparency hint | "Use solid surfaces instead of blurred glass" |
-| Coming-soon titles | "Undo (coming in Milestone 3)", "Export & AR (coming in Milestone 6)" |
+| Coming-soon titles | "Export & AR (coming in Milestone 6)", "Pull Clay (arrives in Milestone 4)" |
+| Toasts | "Undid Add Star", "Redid Move Clay Body", "Switch to Front view to sketch new shapes" |
+| Inspector empty | "Nothing selected" / "Tap a shape to see its Roundness, Thickness and colour" |
 
 Patterns worth copying:
 - **Second person, present tense, no exclamation marks.** "Sketch a shape", not "Let's sketch!".
@@ -411,7 +441,28 @@ The panel is 268 px wide with 16 px body padding, so content is 236 px. Use:
 - **Toggle:** 52 × 32 switch, accent when on, white thumb.
 - **Sections** are separated by `1px solid var(--hairline)` and `var(--space-12)`, never by cards.
 
-Sliders do not exist yet. See gaps.
+**Shipped reference: the Finish selector** (`InspectorContent`). Section header row — label `--text-sm` 600 on the left, current value `--text-xs` `--text-secondary` on the right — then a 2 × 2 grid, `gap: var(--space-6)`, inside `role="radiogroup"` with `aria-labelledby` pointing at the section label.
+
+- Each chip is a `role="radio"` button with `aria-checked`, `min-height: 44px` (the pressable floor), `--radius-sm`, `1px solid var(--hairline)`, `--surface-control` fill, `--text-xs` at 500, `0 var(--space-12)` padding.
+- A 14 px round swatch sits left of the label, filled with the finish's `swatchHex` and ringed with `1px solid var(--hairline-raised)`. It is `aria-hidden`; the label carries the name.
+- Selected = `--accent-soft` fill + `--accent` border. Hover, behind `@media (hover: hover)`, = `--surface-control-hover`. No accent icon, no filled accent button.
+- Labels ellipsis instead of wrapping; "Ceramic / Chalk" is the longest at 236 px.
+- Under the section, the readout: **Picked part** with the part id in an `--accent-soft` / `--accent` pill, or the "Nothing selected" empty state.
+
+**Sliders:** use `ClaySlider` — plain-English label left, `tabular-nums` value pill right (tap it to type an exact value), 44 px tall range with a 4 px track in `--slider-track` / `--slider-fill` and a 24 px `--slider-thumb`. It calls `onLiveChange` while dragging and `onCommit` only on release, so every gesture is one undo step.
+
+### First-paint warm-up
+
+`StudioViewport3D` shows a low-emphasis clay silhouette until the first mesh exists. Copy the pattern for any pane that has to wait on a worker or a GPU upload:
+
+- The silhouette is markup, not WebGL: one soft clay path at `opacity: 0.42`, centred in the same clear area the real content will use (it reads the same `measurePaneInsets` result), with a blurred `--clay-floor-shadow` ellipse underneath.
+- The controller mounts on a `setTimeout(0)` after first paint, so the silhouette appears before WebGL2 context creation can block the main thread. PMREM generation and `renderer.compile` are deferred a second task again.
+- On the first rendered clay mesh the overlay cross-fades out over 200 ms, then unmounts on `transitionend`. It never returns — a rebuild or a lost context does not re-show it.
+- Under `prefers-reduced-motion: reduce` it is dismissed in the same tick, with no fade.
+- It is `aria-hidden` and `pointer-events: none`; decoration, not status. Failure surfaces separately as the "Couldn't build the clay" banner with a **Try again** button.
+
+The pane's centre empty-state caption is gone — the clay is the content, and the only text left is the corner view caption. Do not bring it back for a loading state; use the silhouette.
+
 
 ### Add a layer row
 
@@ -438,26 +489,26 @@ Use the glass recipe verbatim, `--radius-lg`, `--safe-* + --space-16` from the n
 
 Honest list of what is placeholder, missing, or inconsistent today.
 
-**Placeholders (by design, arriving later)**
-1. **2D pane is a placeholder.** It draws the ground, a 24 px dot grid, a dashed centre axis, a 112 px dashed accent ring, and the invitation copy. No shapes, no drawing. The real renderer lands in Milestone 2.
-2. **3D pane is a placeholder.** It draws a gradient, one SVG clay lump with grain and a floor shadow. No WebGL, no geometry, no camera. Milestone 2.
-3. **Inspector and Layers are empty states only.** Two tabs, a header, and an empty body. Real controls are M3, layer hierarchy is M5.
-4. **App icon is missing, not just placeholder.** `index.html` and `manifest.webmanifest` both reference `/apple-touch-icon.png`; the file is not in `public/`. Needs a real clay-lump icon before any install test.
+**Shipped in Milestone 3 (no longer gaps)**
+- The 2D pane is a real canvas renderer (`src/viewport2d/`): dot grid, 100 mm plate, symmetry axis, live parts with Cut Out hatching and Mirror twins, aligned handles, Front | Side views, Apple Pencil and multi-touch gestures.
+- The Inspector is real: Shape picker, colour swatches, Melt / Roundness / Thickness, per-kind controls, Side profile, Precision, and the Layers list. Sliders use `--slider-*` through `ClaySlider` (44 px target, value pill = exact entry).
+- The 3D pane renders the live document (true per-part colours, four finishes, Cut Out ghost wireframe, long-press Context Pill).
 
-**Tokens that should exist and do not**
-5. **Z-index scale.** Values 10/15/20/25/50 are inline in six files. A seventh surface will guess.
-6. **Control shadow.** `0 1px 4px rgba(0,0,0,0.16)` is duplicated in `TopBar`, `SettingsModal` and `InspectorContent`; the switch thumb adds `0 1px 3px rgba(0,0,0,0.25)`. Both are unthemed (identical in light and dark) and the light-theme values are almost certainly too heavy on a white ground once inspected at 1×.
-7. **Slider track, thumb, and fill.** No sculpt brush can ship without them; M2 must define them from `--surface-control` / `--accent` rather than reaching for a library default.
-8. **Letter-spacing.** Only one use (0.06em eyebrow), so a token is arguable — but adding a second uppercase label will copy the literal.
-9. **Type roles above 17 px.** `--text-lg` and `--text-xl` exist with no consumer. Decide whether a sheet title or a gallery hero uses them in M5/M7, or delete them.
-10. **Layout constants are not tokens.** 220 px minimum pane, 700 px breakpoint, 268 px panel, 48 px tool, 52 px bar, 1120 px bar max, `0.065` magnet zone, `0.018` lock, `0.22/0.65` sheet thresholds. They are correct and tested where they live, but a second surface that needs "panel width" will hardcode 268 again.
+**Placeholders (by design, arriving later)**
+1. **3D sculpt brushes are still chrome.** Pull / Push / Smooth / Grab / Groove / Paint arrive in Milestone 4.
+2. **Groups have no hierarchy UI yet.** The Context Pill can group a part, but the tree (nest, collapse, drag to reorder) lands in Milestone 5.
+3. **Star and other sharp-tipped shapes can mesh a little rough** at 0.7 mm voxels (Surface Nets on sub-voxel tips). It is most visible under Glossy Toy.
+4. **App icon is missing, not just placeholder.** `index.html` and `manifest.webmanifest` both reference `/apple-touch-icon.png`; the file is not in `public/`. Needs a real clay-lump icon before any install test.
+**Tokens that are still weak or missing**
+5. **The switch thumb is the last unthemed shadow.** `0 1px 3px rgba(0,0,0,0.25)` in `SettingsModal` is identical in both themes and almost certainly too heavy on the light ground. Everything else now reads `--shadow-control`.
+6. **Letter-spacing.** Only one use (0.06em eyebrow), so a token is arguable — but adding a second uppercase label will copy the literal.
+7. **Type roles above 17 px.** `--text-lg` and `--text-xl` exist with no consumer. Decide whether a sheet title or a gallery hero uses them in M5/M7, or delete them.
+8. **Layout constants are not tokens.** 220 px minimum pane, 700 px breakpoint, 268 px panel, 48 px tool, 52 px bar, 1120 px bar max, `0.065` magnet zone, `0.018` lock, `0.22/0.65` sheet thresholds. They are correct and tested where they live, but a second surface that needs "panel width" will hardcode 268 again.
 
 **Inconsistencies to resolve**
-11. **`--accent-text` on `--accent` is ~4.2:1 in dark.** White on `#D2703F` fails 4.5:1 for normal-size text; white on the light accent `#B85B2B` is ~4.6:1 and only just passes. No filled accent button ships yet, so nothing is broken today — but the first one (likely Export in M6) must either use 600 weight at ≥ 17 px, darken the fill, or use dark text.
-12. **Two icons hardcode `fill="var(--bg-app)"`** to knock out their knobs. Anywhere other than `--bg-app` — inside glass, over a pane — the knobs show as opaque blobs. Redraw them as strokes, or mask with the parent's actual background.
-13. **Chrome registration for clear-area centring is hardcoded.** `measureObstruction.ts` knows three selectors by name. Milestones 2–7 will add surfaces that need the same treatment; without a registry, each one is another branch.
-14. **No keyboard-inset handling.** `--safe-*` covers the home indicator but not the on-screen keyboard. The moment M3 adds a text field inside the Inspector or a rename in a sheet, iOS will push it under the keyboard. Needs `visualViewport` handling.
-15. **`--surface-control` is nearly unused** (title hover, title input). Hover and active carry the weight. Either give it a job (list row rest state) or fold it into the ladder.
-16. **Grid step is hardcoded at 24** in the 2D renderer, and grid dots do not scale with zoom. A real renderer will need a step that adapts; there is no token for it today.
-17. **"Roundedness" vs "Roundness"** in the Inspector hint against PRODUCT.md. Fix in M3.
-18. **Bottom sheet snap fractions are component constants** (`0/0.46/0.84`). A Layer Shelf with a taller header, or a brush settings sheet, will silently inherit these and sit at the wrong height.
+9. **`--accent-text` on `--accent` is ~4.2:1 in dark.** White on `#D2703F` fails 4.5:1 for normal-size text; white on the light accent `#B85B2B` is ~4.6:1 and only just passes. No filled accent button ships yet — the finish chip and picked-part pill use accent as a border over `--accent-soft` — but the first filled one (likely Export in M6) must either use 600 weight at ≥ 17 px, darken the fill, or use dark text.
+10. **Two icons hardcode `fill="var(--bg-app)"`** to knock out their knobs. Anywhere other than `--bg-app` — inside glass, over a pane — the knobs show as opaque blobs. Redraw them as strokes, or mask with the parent's actual background.
+11. **Chrome registration for clear-area centring is hardcoded.** `measureObstruction.ts` knows three selectors by name. Milestones 2–7 will add surfaces that need the same treatment; without a registry, each one is another branch.
+12. **No keyboard-inset handling.** `--safe-*` covers the home indicator but not the on-screen keyboard. The moment M3 adds a text field inside the Inspector or a rename in a sheet, iOS will push it under the keyboard. Needs `visualViewport` handling.
+13. **Grid step is hardcoded at 24** in the 2D renderer, and grid dots do not scale with zoom. A real renderer will need a step that adapts; there is no token for it today.
+14. **Bottom sheet snap fractions are component constants** (`0/0.46/0.84`). A Layer Shelf with a taller header, or a brush settings sheet, will silently inherit these and sit at the wrong height.
