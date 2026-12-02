@@ -74,6 +74,8 @@ box-shadow:      var(--glass-inset), var(--shadow-chrome)
 
 **Strong glass** (`--surface-glass-strong` + `--shadow-modal`) is reserved for things that sit above other chrome: the bottom sheet, the settings dialog, and the tool rail tooltip (the one place where a tooltip must beat the panel behind it).
 
+**Overlay glass** (`--surface-popover` `rgba(24,26,31,0.94)` / `rgba(252,251,249,0.95)`, `--surface-modal` `rgba(24,26,31,0.90)` / `rgba(252,251,249,0.92)`, `--scrim-modal` `rgba(10,11,14,0.56)` / `rgba(24,22,20,0.34)`, dark / light) is for anything that opens over text-bearing chrome: the Print Check popover, the context pill, and every modal. Dense enough that the Inspector or canvas beneath never ghosts through; `--surface-glass` stays airy for the always-on chrome. Both surfaces fall back to `--surface-opaque` under reduced transparency.
+
 **Opaque fallback** is not a second recipe — it swaps two variables. See [§7](#7-reduced-motion-and-reduced-transparency).
 
 ### Hairlines and dividers

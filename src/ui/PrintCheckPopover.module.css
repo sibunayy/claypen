@@ -7,7 +7,7 @@
   justify-content: center;
   padding: calc(var(--safe-top) + var(--space-16)) calc(var(--safe-right) + var(--space-16))
     calc(var(--safe-bottom) + var(--space-16)) calc(var(--safe-left) + var(--space-16));
-  background: var(--backdrop-scrim);
+  background: var(--scrim-modal);
 }
 
 /* Anchored popover: no scrim, so the 3D highlights stay legible beside it. */
@@ -21,9 +21,9 @@
   gap: var(--space-12);
   padding: var(--space-16);
   border-radius: var(--radius-lg);
-  background: var(--surface-glass-strong);
-  backdrop-filter: var(--backdrop-blur);
-  -webkit-backdrop-filter: var(--backdrop-blur);
+  background: var(--surface-popover);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
   border: 1px solid var(--hairline-raised);
   box-shadow: var(--glass-inset), var(--shadow-modal);
   overflow-y: auto;
@@ -32,9 +32,7 @@
 
 .anchored {
   position: fixed;
-  /* It floats over the Inspector: strong glass on a half-opaque tint keeps text beneath from ghosting through. */
-  background-image: linear-gradient(var(--surface-glass-strong), var(--surface-glass-strong));
-  background-color: color-mix(in srgb, var(--surface-opaque) 55%, transparent);
+  /* It floats over the Inspector: --surface-popover is dense enough that text beneath cannot ghost through. */
 }
 
 .sheet {

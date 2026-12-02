@@ -6,9 +6,9 @@
   padding: var(--space-4);
   max-width: calc(100vw - 24px);
   border-radius: var(--radius-lg);
-  background: var(--surface-glass-strong);
-  backdrop-filter: var(--backdrop-blur);
-  -webkit-backdrop-filter: var(--backdrop-blur);
+  background: var(--surface-popover);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
   border: 1px solid var(--hairline-raised);
   box-shadow: var(--glass-inset), var(--shadow-modal);
   animation: pill-in var(--duration-fast) var(--ease-spring) both;

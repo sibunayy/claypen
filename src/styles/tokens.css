@@ -61,6 +61,9 @@
   --surface-segment-thumb: rgba(255, 255, 255, 0.16);
   --backdrop-blur: blur(20px) saturate(180%);
   --backdrop-scrim: rgba(8, 9, 11, 0.56);
+  --surface-popover: rgba(24, 26, 31, 0.94);
+  --surface-modal: rgba(24, 26, 31, 0.90);
+  --scrim-modal: rgba(10, 11, 14, 0.56);
 
   --hairline: rgba(255, 255, 255, 0.14);
   --hairline-raised: rgba(255, 255, 255, 0.22);
@@ -121,6 +124,9 @@
   --surface-segment-bg: rgba(20, 18, 16, 0.07);
   --surface-segment-thumb: #FFFFFF;
   --backdrop-scrim: rgba(20, 18, 16, 0.32);
+  --surface-popover: rgba(252, 251, 249, 0.95);
+  --surface-modal: rgba(252, 251, 249, 0.92);
+  --scrim-modal: rgba(24, 22, 20, 0.34);
 
   --hairline: rgba(20, 18, 16, 0.12);
   --hairline-raised: rgba(20, 18, 16, 0.18);
@@ -179,6 +185,9 @@
     --surface-segment-bg: rgba(20, 18, 16, 0.07);
     --surface-segment-thumb: #FFFFFF;
     --backdrop-scrim: rgba(20, 18, 16, 0.32);
+    --surface-popover: rgba(252, 251, 249, 0.95);
+    --surface-modal: rgba(252, 251, 249, 0.92);
+    --scrim-modal: rgba(24, 22, 20, 0.34);
 
     --hairline: rgba(20, 18, 16, 0.12);
     --hairline-raised: rgba(20, 18, 16, 0.18);
@@ -223,6 +232,8 @@
 :root[data-reduce-transparency="true"] {
   --surface-glass: var(--surface-opaque);
   --surface-glass-strong: var(--surface-opaque);
+  --surface-popover: var(--surface-opaque);
+  --surface-modal: var(--surface-opaque);
   --backdrop-blur: none;
   --glass-inset: none;
 }
@@ -231,6 +242,8 @@
   :root {
     --surface-glass: var(--surface-opaque);
     --surface-glass-strong: var(--surface-opaque);
+    --surface-popover: var(--surface-opaque);
+    --surface-modal: var(--surface-opaque);
     --backdrop-blur: none;
     --glass-inset: none;
   }
