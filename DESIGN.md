@@ -175,6 +175,22 @@ Four finishes ship, defined once in `src/store/finishes.ts`. Colour pipeline: **
 | `ceramic` | Ceramic / Chalk | `#AE8E7B` | saturation ×0.45, bisque 28 %, lift 6 %, gain ×0.98 | `0.60` | `0.18` / `0.35` | `0.45` |
 
 Changing finish re-bakes vertex colours in place and updates the material — it never re-meshes. `swatchHex` is the finish applied to the default clay colour (a unit test keeps them equal), so the Inspector dot previews exactly what the clay will look like. Metalness is `0` throughout.
+
+### Status signals (Milestone 6)
+
+Print Check needs "fine" and "look at this" without borrowing the accent. Two quiet tokens, authored per theme:
+
+| Token | Dark | Light | Used for |
+|---|---|---|---|
+| `--status-ok` | `#8DB596` (sage) | `#3F7550` | Passing check icon, "Ready to print" text, the top-bar dot when all four pass |
+| `--status-warn` | `#E3A23F` (warm amber) | `#A9660E` | Failing check icon, "N things to look at", the top-bar dot when any check needs a look |
+| `--status-warn-soft` | `rgba(227,162,63,0.18)` | `rgba(169,102,14,0.14)` | Reserved fill for amber chips |
+
+The top-bar **Print Check** button carries an 8 px status dot (top-right of the icon, ringed in `--surface-opaque`). It never animates or flashes; it shows the last known result and is absent until a check has run.
+
+### 3D print highlights
+
+While Print Check is open, `PrintOverlay3D` draws the problems on the model itself, translucent so the clay still reads: thin walls as **amber `#E08A3C`** splats, floating pieces as **coral `#E05A4F`** triangles. Both use `transparent`, `opacity 0.58`, `depthWrite: false` and `polygonOffset`, so they sit on the surface without z-fighting or hiding it. They exist only while the popover is open, the **Show Highlights in 3D** switch is on and a fresh result is showing (they clear while re-checking). The overlay owns its GPU buffers: released on context loss, rebuilt on `webglcontextrestored`, disposed on unmount, and it never starts a frame loop.
 ### Studio lighting and grounding
 
 The 3D pane is a real WebGL2 render (`StudioController`), not a picture of one. There is no post-processing pass: the look is lights, material, environment and tone mapping only.
@@ -278,6 +294,10 @@ Persisted keys: `claypen.splitRatio`, `claypen.theme`, `claypen.reduceTransparen
 | Sheet handle | 36 px tall zone, 40 × 5 pill | 36 |
 | Layer row | 44 high | 44 (eye / lock / delete buttons are 44 × 44) |
 | Add Shape | height 44 | 44 |
+| Switch row (`SwitchRow`) | 52 × 32 track inside a ≥ 52 tall row | the **whole row** is the button, so the target is the row, never the track |
+| Export row / AR link | height ≥ 60, 44 × 44 icon or preview | 60 |
+| Print Check fix button | height ≥ 52, pill | 52 |
+| Build plate field | 44 tall, `.tabular-nums` | 44 |
 
 The 44 px floor applies to anything pressable. Segmented buttons are the sanctioned exception because they sit inside a 3 px-padded pill that brings the composite target to 44.
 
@@ -306,6 +326,8 @@ From `src/ui/Icons.tsx`, one shared `baseProps`:
 - A new tool needs: an export in `Icons.tsx`, an id in the `Tool2DId` / `Tool3DId` union, an entry in `TOOLS_2D` / `TOOLS_3D` in `ToolRail.tsx` with a plain-English label. Active state, tooltip, and aria come free.
 
 Shipped 2D tools (all live since Milestone 3): Select, Draw, Shapes, Limb, Eyes, Smile, Reshape. M3 also adds the Front / Side view icons, Cut Out, Mirror X, eye, lock, trash, duplicate, folder, chevrons, sliders, convert, and the nine shape icons for the Shape picker.
+M6 adds `IconCheckCircle`, `IconAlertCircle` (Print Check rows), `IconCube` (View on Desk), `IconImport` and `IconSave`.
+
 Shipped 3D tools: Select, Pull Clay, Push Clay, Smooth, Grab, Groove, Paint (Milestone 4) and Transform (Milestone 5, `IconTransform`, switches `activeTool3D` to `'transform'`). Select reuses the cursor icon; the 3D rail starts on Select so a first tap never changes the clay. M5 also adds `IconMagnet`, `IconMultiSelect`, `IconUngroup`, `IconUnnest`, `IconArrowUp` / `IconArrowDown` and `IconKeyboard`.
 
 ---
@@ -323,7 +345,8 @@ The shell is a single `100dvh` box with `overflow: hidden`. Inside it, two panes
 | Tool rail, right panel | 15 | `--z-chrome` | Portaled into the pane, not the shell |
 | Top bar | 20 | `--z-topbar` | `pointer-events: none` wrapper, `auto` on the bar |
 | Bottom sheet | 25 | `--z-sheet` | Compact only |
-| Settings backdrop | 50 | `--z-modal` | Full-screen |
+| Modal backdrops (Settings, Shortcuts, Print Check, Export, Drop overlay) | 50 | `--z-modal` | Full-screen |
+| Toast | 51 | `--z-modal` + 1 | Above modals so "Saved …" stays readable |
 
 The top bar wrapper is `position: absolute` with `left/right` at safe-area + 16 and `display: flex; justify-content: center`, so the bar is centred on the `2D | Split | 3D` control regardless of how wide the side clusters get. Its contents are a 3-column grid: `1fr auto 1fr`, so the centre never drifts.
 
@@ -403,7 +426,9 @@ Shipped copy, as calibration:
 | Inspector empty | "Nothing selected" / "Select a shape to see its roundedness, thickness and colour" |
 | Layers empty | "Scene" / "No shapes yet" |
 | Transparency hint | "Use solid surfaces instead of blurred glass" |
-| Coming-soon titles | "Export & AR (coming in Milestone 6)" |
+| Coming-soon titles | "My Toys (coming in Milestone 7)" |
+| Print Check | "Checking model…", "Ready to print", "2 things to look at", "Fits build plate", "Solid & sealed", "Wall thickness", "No floating pieces", "Scale to Fit", "Melt Floating Pieces", "Flatten Base", "Show Highlights in 3D" |
+| Export & Import | "3D Print (STL)", "Colour 3D Print (3MF)", "3D Model (GLB)", "View on Desk (AR)", "Preparing…", "Saved untitled-toy.stl", "Imported Little Box", "Imported Little Box (scaled to fit)", "Opened Untitled Toy", "Drop a .stl or .claypen.json file", "Drop to import STL or ClayPen project" |
 | Brush hints | "Drag over the clay to build it outward.", "Draw a crease for fur lines, seams or a smile.", "Colour stays on the clay when you change its shape." |
 | Toasts | "Undid Add Star", "Redid Move Clay Body", "Switch to Front view to sketch new shapes" |
 | Inspector empty | "Nothing selected" / "Tap a shape to see its Roundness, Thickness and colour" |
@@ -493,6 +518,18 @@ Plain-English words only in UI copy: "Move", "Rotate", "Scale", "Axis Scale", "S
 - **Precision section** (`PrecisionSection`): collapsed by default, for a picked part or folder. Position X / Y / Z (mm), Rotation (°), Scale (×, clamped 0.15–5). Fields are 44 px, `.tabular-nums`; Enter or blur commits one undo step; read-only when locked.
 - **Keyboard Shortcuts** (`ShortcutsModal`): `?` toggles it, and Settings has a **Keyboard Shortcuts** row. It is the modal recipe (dialog, Tab trap, Escape and backdrop dismiss, focus restore, 44 px close). Global keys are ignored while any modal is open or a text field has focus: ⌘/Ctrl + Z, Shift + Z, D, G, Shift + G; Delete; Escape; arrows 1 mm, Shift + arrows 5 mm; 1 / 2 / 3; O ("Orthographic view" / "Perspective view" toast); S or G ("Snapping on / off" toast); `[` `]`; `?`.
 
+### Print Check, Export & Import (Milestone 6)
+
+Plain-English words only: **Fits build plate · Solid & sealed · Wall thickness · Floating pieces · Melt · Cut Out · Flatten Base · View on Desk (AR)**. Never mesh, manifold, boolean or BVH in the interface.
+
+- **One worker.** The studio's `StudioController` owns the app's single geometry worker. Print Check, Export and file import reach it through `studioBus` (`runPrintCheck`, `runExport`, `importStlBuffer`, `getScheduler`); nothing else creates a worker. Imported meshes are registered with it by `assetId` (`syncAssetsToWorker`) before any build, check or export is posted.
+- **`PrintCheckPopover`** (`PrintCheckPopover.tsx`): the modal recipe, anchored under the top-bar button (centred sheet under 700 px, opened from Settings there). Its backdrop is transparent when anchored so the 3D highlights stay readable, and the glass sits on a half-opaque tint because it floats over the Inspector. Runs the check on open and again after every change (a quiet "Checking model…" while it works). Four rows (icon, title, `.tabular-nums` figures, one sentence), then **Quick fixes**: **Scale to Fit** (uses the worker-measured size, so it is instant; a one-line note, "Sculpting and paint stay in place when scaling.", appears when the document has sculpt or paint), **Melt Floating Pieces** (enabled only while something floats) and a **Flatten Base** switch. Every fix is one undo step with a toast. Then **Show Highlights in 3D** (on by default) and a collapsed **Advanced** section for the build plate X / Y / Z in mm.
+- **`ExportModal`**: the modal recipe. Header with the project name, a **Flatten Base** switch and the last Print Check result (tap to open it). Rows for **3D Print (STL)**, **Colour 3D Print (3MF)**, **3D Model (GLB)** and **View on Desk (AR)**, each at the crisp 0.5 mm resolution, showing "Preparing…" and then a toast; closing the sheet cancels a running export. **Project & Import** below: **Save .claypen.json** and **Import .stl or .claypen.json** (a hidden `<input type="file">`; the sheet closes on success and stays open on a friendly error).
+- **AR Quick Look pattern.** Tapping **Prepare AR** captures the preview *first and synchronously* (`capturePreviewPng`: render, then copy to a 2D canvas in the same task, so a cleared WebGL buffer is never read), then exports a USDZ in millimetres-to-metres true size. The row becomes a real `<a rel="ar" download="<name>.usdz" href="blob:…"><img src="data:image/png…" alt="Preview of <name> for AR"></a>`, so one tap in iPad Safari opens Quick Look. The blob URL is revoked on close, on any edit, and when AR is prepared again.
+- **`DropOverlay`**: window-level `dragenter / dragover / dragleave / drop` with an enter / leave depth counter so crossing child elements never flickers. A calm strong-glass card on `--backdrop-scrim` ("Drop to import STL or ClayPen project") shows only while files are over the window; it never intercepts the drop (`pointer-events: none`).
+- **Import.** An STL becomes a new selected part named after the file, grounded on Y = 0; a model over 100 mm is shrunk to 80 mm ("Imported <name> (scaled to fit)"). Identical bytes are stored once (content-hash `assetId`); the document holds only the id.
+- **`.claypen.json`.** `{ format: 'claypen', schemaVersion: 1, savedAt, document, assets }`; `assets` bundles only the meshes the document references, as base64, so the document block stays tiny.
+
 ### Add a layer row
 
 The shipped row lives in `LayersPanel`. Rules any new row type must follow:
@@ -529,6 +566,14 @@ Honest list of what is placeholder, missing, or inconsistent today.
 **Shipped in Milestone 5 (no longer gaps)**
 - The Transform tool, gizmo, snapping, camera pills with Orthographic, the nested Layer Shelf with drag / Multi / Group, the Precision section for parts and folders, and the `?` Shortcuts list.
 
+**Shipped in Milestone 6 (no longer gaps)**
+- Print Check with four checks, three one-tap fixes and 3D highlights; STL, 3MF, GLB and USDZ export with AR Quick Look; STL import by picker or drop; `.claypen.json` save and open with bundled meshes; the content-addressed `AssetStore` (IndexedDB, memory-only fallback).
+
+**Known limits from Milestone 6**
+- **Melt Floating Pieces measures on the main thread** with the box stand-in for imported models (the worker holds the real mesh). Scale to Fit is unaffected: it uses the worker's measurement.
+- **An imported STL lands at X = 0, Z = 0**, so it overlaps existing clay until moved; it is selected so Transform can place it straight away.
+- **Reopening a project replaces the document and clears undo**; there is no merge.
+
 **Placeholders (by design, arriving later)**
 1. **Layer Shelf drag has no edge auto-scroll.** Long shelves scroll by hand while dragging; Move Up / Move Down cover the gap.
 2. **Precision shows a folder child's numbers inside its folder**, not in world space, with a hint saying so.
@@ -541,7 +586,7 @@ Honest list of what is placeholder, missing, or inconsistent today.
 8. **Layout constants are not tokens.** 220 px minimum pane, 700 px breakpoint, 268 px panel, 48 px tool, 52 px bar, 1120 px bar max, `0.065` magnet zone, `0.018` lock, `0.22/0.65` sheet thresholds. They are correct and tested where they live, but a second surface that needs "panel width" will hardcode 268 again.
 
 **Inconsistencies to resolve**
-9. **`--accent-text` on `--accent` is ~4.2:1 in dark.** White on `#D2703F` fails 4.5:1 for normal-size text; white on the light accent `#B85B2B` is ~4.6:1 and only just passes. No filled accent button ships yet — the finish chip and picked-part pill use accent as a border over `--accent-soft` — but the first filled one (likely Export in M6) must either use 600 weight at ≥ 17 px, darken the fill, or use dark text.
+9. **`--accent-text` on `--accent` is ~4.2:1 in dark.** White on `#D2703F` fails 4.5:1 for normal-size text; white on the light accent `#B85B2B` is ~4.6:1 and only just passes. No filled accent button ships yet (Export stayed a neutral glass row in M6) — the finish chip and picked-part pill use accent as a border over `--accent-soft` — but the first filled one must either use 600 weight at ≥ 17 px, darken the fill, or use dark text.
 10. **Two icons hardcode `fill="var(--bg-app)"`** to knock out their knobs. Anywhere other than `--bg-app` — inside glass, over a pane — the knobs show as opaque blobs. Redraw them as strokes, or mask with the parent's actual background.
 11. **Chrome registration for clear-area centring is hardcoded.** `measureObstruction.ts` knows three selectors by name. Milestones 2–7 will add surfaces that need the same treatment; without a registry, each one is another branch.
 12. **No keyboard-inset handling.** `--safe-*` covers the home indicator but not the on-screen keyboard. The moment M3 adds a text field inside the Inspector or a rename in a sheet, iOS will push it under the keyboard. Needs `visualViewport` handling.

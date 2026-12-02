@@ -1,5 +1,6 @@
 // Draws the selected part's transform / reshape / smile handles.
 
+import { getMeshGeometryRegistry } from '../assets/assetStore';
 import { projectPartTo2D } from '../core/projection/project2d';
 import type { Vec2 } from '../core/geometry/transforms';
 import type { RenderState } from './sketchRenderer';
@@ -146,7 +147,7 @@ export function drawHandles(ctx: CanvasRenderingContext2D, s: RenderState): void
   // Oriented selection frame + rotation stem (aligned to the part's true 3D orientation).
   const hasCorners = s.handles.some((h) => h.kind === 'corner');
   if (hasCorners) {
-    const hs = projectPartTo2D(scene, s.view).handles;
+    const hs = projectPartTo2D(scene, s.view, getMeshGeometryRegistry()).handles;
     const pts: Vec2[] = hs.corners.map((c) => worldToScreen(cam, c[0], c[1]));
     ctx.strokeStyle = s.theme.accent;
     ctx.globalAlpha = 0.7;

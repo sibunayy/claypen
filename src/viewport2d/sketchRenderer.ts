@@ -2,6 +2,7 @@
 // `RenderState`. The controller calls it from a rAF-coalesced `requestDraw`, so pointer-moves
 // never touch React. Units: world mm in, CSS px out (the ctx is pre-scaled by the DPR).
 
+import { getMeshGeometryRegistry } from '../assets/assetStore';
 import type { DocumentPart } from '../core/document/types';
 import type { Vec2 } from '../core/geometry/transforms';
 import {
@@ -288,7 +289,7 @@ function drawParts(ctx: CanvasRenderingContext2D, s: RenderState): void {
   for (const scene of s.scene) {
     const doc = s.docParts.get(scene.id);
     if (!doc) continue;
-    const projected = projectPartTo2D(scene, s.view);
+    const projected = projectPartTo2D(scene, s.view, getMeshGeometryRegistry());
     const selected = scene.id === s.selectedId;
     const cut = scene.operation === 'subtract';
     projected.bodies.forEach((body, i) => {

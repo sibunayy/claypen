@@ -544,6 +544,54 @@ export const SHAPE_ICONS: Record<ParametricShapeKind, (props: IconProps) => Reac
   moon: IconShapeMoon,
 };
 
+export function IconCheckCircle(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="m8.4 12.2 2.5 2.5 4.8-5.1" />
+    </svg>
+  );
+}
+
+export function IconAlertCircle(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.8v5" />
+      <path d="M12 16.1h.01" />
+    </svg>
+  );
+}
+
+export function IconCube(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M12 3.2 19.6 7.6v8.8L12 20.8l-7.6-4.4V7.6Z" />
+      <path d="M4.6 7.7 12 12l7.4-4.3" />
+      <path d="M12 12v8.6" />
+    </svg>
+  );
+}
+
+export function IconImport(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M12 3.8v10.4" />
+      <path d="m8 10.4 4 4 4-4" />
+      <path d="M5 15.5v2.2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2.2" />
+    </svg>
+  );
+}
+
+export function IconSave(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M5.5 4.5h10.2l2.8 2.8v11.2a1 1 0 0 1-1 1h-12a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1Z" />
+      <path d="M8.4 4.8v4.2h6.1V4.8" />
+      <rect x="8" y="13.2" width="8" height="5.6" rx="1" />
+    </svg>
+  );
+}
 /** Short plain-English names for the Shape picker (kids-first copy). */
 export const SHAPE_PICKER_LABELS: Record<ParametricShapeKind, string> = {
   circle: 'Circle',

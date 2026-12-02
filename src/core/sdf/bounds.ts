@@ -2,6 +2,7 @@
 // Zero imports from three, react, or DOM APIs.
 
 import { rotationMatrixOf, type Vec3 } from '../geometry/transforms';
+import { importedMeshLocalBox } from './importedMesh';
 import { limbPointRadii, limbRadii } from './limb';
 import { resolveEyeGeometry } from './eyes';
 import type { AABB } from './aabb';
@@ -109,6 +110,10 @@ export function computeLocalBox(part: ScenePart): LocalBox {
     }
     case 'smile': {
       return expandBox(boxOfPoints(sampleSmileArc(p)), smileRadius(p));
+    }
+    case 'importedMesh': {
+      const box = importedMeshLocalBox(p);
+      return { min: box.min, max: box.max };
     }
     default: {
       const flare = flareFactor(part);

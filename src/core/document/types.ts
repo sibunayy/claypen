@@ -50,6 +50,19 @@ export interface PartGroup {
   readonly transform: PartTransform;
 }
 
+/** Per-document 3D-print preferences (Print Check popover / exports). */
+export interface PrintSettings {
+  /** Clip a flat bottom at Y = 0 so the toy sits firmly on the print bed. */
+  readonly flattenBase: boolean;
+  /** Build plate size in mm [X, Y (height), Z]. */
+  readonly plateSizeMm: readonly [number, number, number];
+}
+
+export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
+  flattenBase: false,
+  plateSizeMm: [100, 100, 100],
+};
+
 export interface ClayDocument {
   readonly version: 1;
   readonly title: string;
@@ -60,6 +73,13 @@ export interface ClayDocument {
   readonly sculptField: SculptFieldData;
   /** Non-destructive volumetric colour strokes, sampled at meshing time. */
   readonly paintField: PaintFieldData;
+  /** Optional print preferences; absent = `DEFAULT_PRINT_SETTINGS` (old documents stay valid). */
+  readonly printSettings?: PrintSettings;
+}
+
+/** Print settings with defaults applied. */
+export function getPrintSettings(doc: ClayDocument): PrintSettings {
+  return doc.printSettings ?? DEFAULT_PRINT_SETTINGS;
 }
 
 /** Fields of a part that edits may change (never `id`). */

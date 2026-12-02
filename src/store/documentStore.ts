@@ -9,7 +9,9 @@ import {
   isParametricKind,
   nextPartId,
   setFinish as setDocFinish,
+  setFlattenBase as setDocFlattenBase,
   setPartCutOut,
+  setPlateSize as setDocPlateSize,
   setTitle as setDocTitle,
   updateGroup,
   updatePart,
@@ -47,6 +49,12 @@ import {
   updatePreview,
   type HistoryState,
 } from '../core/history/history';
+import {
+  SCALE_TO_FIT_TARGET_MM,
+  fixMeltFloatingPieces,
+  fixScaleToFit,
+  type MeasuredBounds,
+} from '../core/print/autoFixes';
 import type { ParametricShapeKind, SmileMode } from '../core/sdf/types';
 import { createStrokeSlice, type StrokeSlice } from './strokeActions';
 
@@ -137,6 +145,17 @@ export interface DocumentStoreState extends StrokeSlice {
   convertSelectedToFreehand: () => void;
   setFinish: (finish: FinishId) => void;
   setTitle: (title: string) => void;
+  /** Toggles the flat Y = 0 print base (single undo step; remeshes live). */
+  setFlattenBase: (enabled: boolean) => void;
+  /** Sets the build plate size in mm (single undo step). */
+  setPlateSize: (plateSizeMm: readonly [number, number, number]) => void;
+  /**
+   * One-tap fix: uniformly scale to ≤ 96 mm, centre X/Z and ground Y (single undo step). Pass the
+   * worker-measured `bounds` to skip the synchronous measuring mesh.
+   */
+  applyScaleToFit: (maxTargetMm?: number, bounds?: MeasuredBounds) => void;
+  /** One-tap fix: bridge floating pieces to the main body (single undo step). */
+  applyMeltFloatingPieces: () => void;
   undo: () => void;
   redo: () => void;
   selectPart: (id: string | null) => void;
@@ -616,6 +635,19 @@ export const useDocumentStore = create<DocumentStoreState>((set, get) => {
       const trimmed = title.trim();
       commitEdit(setDocTitle(doc(), trimmed.length > 0 ? trimmed : 'Untitled Toy'), 'Rename Toy');
     },
+
+    setFlattenBase: (enabled) =>
+      commitEdit(setDocFlattenBase(doc(), enabled), enabled ? 'Flatten Base' : 'Unflatten Base'),
+
+    setPlateSize: (plateSizeMm) => commitEdit(setDocPlateSize(doc(), plateSizeMm), 'Change Build Plate'),
+
+    applyScaleToFit: (maxTargetMm, bounds) =>
+      commitEdit(
+        fixScaleToFit(doc(), maxTargetMm ?? SCALE_TO_FIT_TARGET_MM, bounds ? { bounds } : {}),
+        'Scale to Fit',
+      ),
+
+    applyMeltFloatingPieces: () => commitEdit(fixMeltFloatingPieces(doc()), 'Melt Floating Pieces'),
 
     undo: () => {
       const s = get();

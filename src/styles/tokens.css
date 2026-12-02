@@ -79,6 +79,11 @@
   --cutout: #E05A47;
   --cutout-soft: rgba(224, 90, 71, 0.20);
 
+  /* Print Check status: quiet sage "all clear" and warm amber "needs a look" (never the accent) */
+  --status-ok: #8DB596;
+  --status-warn: #E3A23F;
+  --status-warn-soft: rgba(227, 162, 63, 0.18);
+
   --slider-track: rgba(255, 255, 255, 0.14);
   --slider-fill: var(--accent);
   --slider-thumb: #F3F3F5;
@@ -133,6 +138,10 @@
   --cutout: #E05A47;
   --cutout-soft: rgba(224, 90, 71, 0.14);
 
+  --status-ok: #3F7550;
+  --status-warn: #A9660E;
+  --status-warn-soft: rgba(169, 102, 14, 0.14);
+
   --slider-track: rgba(20, 18, 16, 0.14);
   --slider-fill: var(--accent);
   --slider-thumb: #FFFFFF;
@@ -186,6 +195,10 @@
 
     --cutout: #E05A47;
     --cutout-soft: rgba(224, 90, 71, 0.14);
+
+    --status-ok: #3F7550;
+    --status-warn: #A9660E;
+    --status-warn-soft: rgba(169, 102, 14, 0.14);
 
     --slider-track: rgba(20, 18, 16, 0.14);
     --slider-fill: var(--accent);

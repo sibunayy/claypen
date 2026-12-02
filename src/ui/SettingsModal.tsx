@@ -12,9 +12,12 @@ export function SettingsModal() {
   const theme = useUIStore((s) => s.theme);
   const reduceTransparency = useUIStore((s) => s.reduceTransparency);
   const pencilNavigate = useUIStore((s) => s.pencilDrawsFingersNavigate);
+  const compact = useUIStore((s) => s.compact);
 
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
   const setShortcutsOpen = useUIStore((s) => s.setShortcutsOpen);
+  const setPrintCheckOpen = useUIStore((s) => s.setPrintCheckOpen);
+  const setExportOpen = useUIStore((s) => s.setExportOpen);
   const setTheme = useUIStore((s) => s.setTheme);
   const setReduceTransparency = useUIStore((s) => s.setReduceTransparency);
   const setPencilNavigate = useUIStore((s) => s.setPencilDrawsFingersNavigate);
@@ -162,6 +165,41 @@ export function SettingsModal() {
             <span className={styles.switchThumb} />
           </button>
         </div>
+
+        {compact && (
+          <>
+            <button
+              type="button"
+              className={styles.linkRow}
+              data-testid="open-print-check"
+              onClick={() => {
+                setSettingsOpen(false);
+                setPrintCheckOpen(true);
+              }}
+            >
+              <span className={styles.rowText}>
+                <span className={styles.label}>Print Check</span>
+                <span className={styles.hint}>See if your toy is ready to print</span>
+              </span>
+              <IconChevronRight />
+            </button>
+            <button
+              type="button"
+              className={styles.linkRow}
+              data-testid="open-export"
+              onClick={() => {
+                setSettingsOpen(false);
+                setExportOpen(true);
+              }}
+            >
+              <span className={styles.rowText}>
+                <span className={styles.label}>Export, AR &amp; Import</span>
+                <span className={styles.hint}>Save for printing, view on your desk, or bring in a model</span>
+              </span>
+              <IconChevronRight />
+            </button>
+          </>
+        )}
 
         <button
           type="button"

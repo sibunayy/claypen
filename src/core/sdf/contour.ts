@@ -27,7 +27,7 @@ export function silhouetteLevel(shape: ShapeKind, params: ShapeParams): number {
  * Results are cached per immutable `params` object.
  */
 export function sampleShapeContour(shape: ShapeKind, params: ShapeParams): Vec2[] {
-  if (shape === 'limb' || shape === 'eyes' || shape === 'smile') return [];
+  if (shape === 'limb' || shape === 'eyes' || shape === 'smile' || shape === 'importedMesh') return [];
   let perShape = contourCache.get(params);
   const cached = perShape?.get(shape);
   if (cached) return cached;

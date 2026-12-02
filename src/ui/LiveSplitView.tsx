@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { initAssetStore } from '../assets/assetStore';
 import { useDocumentStore } from '../store/documentStore';
 import { initDocumentSync } from '../store/documentSync';
 import { is3DContext, useUIStore } from '../store/uiStore';
@@ -19,6 +20,9 @@ import { BottomSheet } from './BottomSheet';
 import { ContextPill } from './ContextPill';
 import { SettingsModal } from './SettingsModal';
 import { ShortcutsModal } from './ShortcutsModal';
+import { PrintCheckPopover } from './PrintCheckPopover';
+import { ExportModal } from './ExportModal';
+import { DropOverlay } from './DropOverlay';
 import { ToastPill } from './ToastPill';
 import styles from './LiveSplitView.module.css';
 
@@ -32,6 +36,8 @@ export function LiveSplitView() {
   const reduceTransparency = useUIStore((s) => s.reduceTransparency);
   const settingsOpen = useUIStore((s) => s.settingsOpen);
   const shortcutsOpen = useUIStore((s) => s.shortcutsOpen);
+  const printCheckOpen = useUIStore((s) => s.printCheckOpen);
+  const exportOpen = useUIStore((s) => s.exportOpen);
 
   const setViewMode = useUIStore((s) => s.setViewMode);
   const setCompactFocus = useUIStore((s) => s.setCompactFocus);
@@ -99,11 +105,16 @@ export function LiveSplitView() {
   // One-time bridge: document store ⇄ UI store (finish, selection, title).
   useEffect(() => initDocumentSync(), []);
 
+  // Hydrate imported meshes saved in IndexedDB (memory-only when storage is unavailable).
+  useEffect(() => {
+    void initAssetStore();
+  }, []);
+
   // Keyboard shortcuts: 1 / 2 / 3 view modes, Cmd/Ctrl+Z undo, +Shift+Z / Ctrl+Y redo,
   // Delete / Backspace remove, Escape deselect.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (settingsOpen || shortcutsOpen) return;
+      if (settingsOpen || shortcutsOpen || printCheckOpen || exportOpen) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -235,7 +246,7 @@ export function LiveSplitView() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [compact, settingsOpen, shortcutsOpen, setCompactFocus, setViewMode]);
+  }, [compact, settingsOpen, shortcutsOpen, printCheckOpen, exportOpen, setCompactFocus, setViewMode]);
 
   const isPortrait = orientation === 'portrait';
   const axisSize = isPortrait ? containerExtent.h : containerExtent.w;
@@ -352,6 +363,9 @@ export function LiveSplitView() {
       <BottomSheet />
       <SettingsModal />
       <ShortcutsModal />
+      <PrintCheckPopover />
+      <ExportModal />
+      <DropOverlay />
       <ToastPill />
       <ContextPill />
 

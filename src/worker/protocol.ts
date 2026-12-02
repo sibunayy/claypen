@@ -1,3 +1,6 @@
+import type { FinishId } from '../core/document/types';
+import type { StlBounds } from '../core/io/stlParser';
+import type { PrintReport } from '../core/print/printChecker';
 import type { AABB } from '../core/sdf/aabb';
 import type { SerializedPaintField } from '../core/sdf/paintField';
 import type { SerializedSculptField } from '../core/sdf/sculptTypes';
@@ -68,5 +71,131 @@ export interface ErrorResponse {
   readonly message: string;
 }
 
-export type WorkerRequest = WarmupRequest | BuildRequest;
-export type WorkerResponse = ReadyResponse | ChunksResponse | ErrorResponse;
+// ---------------------------------------------------------------------------
+// Milestone 6 jobs: assets, STL parsing, print check, export.
+// These are request/response jobs resolved by `jobId` — they never take part in the live
+// latest-wins build generations, so a long export is never dropped by a newer drag.
+// ---------------------------------------------------------------------------
+
+/** Hands the worker a parsed mesh once; it builds + caches the BVH keyed by `assetId`. */
+export interface RegisterAssetRequest {
+  readonly type: 'registerAsset';
+  readonly jobId: number;
+  /** Unused by request/response jobs (they settle by jobId); keeps the request envelope uniform. */
+  readonly generation?: number;
+  readonly assetId: string;
+  /** Centred vertex positions in mm. */
+  readonly positions: Float32Array;
+  readonly indices: Uint32Array;
+}
+
+export interface ParseStlRequest {
+  readonly type: 'parseStl';
+  readonly jobId: number;
+  /** Unused by request/response jobs (they settle by jobId); keeps the request envelope uniform. */
+  readonly generation?: number;
+  readonly buffer: ArrayBuffer;
+  /** Convert Z-up STL files to ClayPen's Y-up. */
+  readonly zUpToYUp?: boolean;
+  readonly groundBase?: boolean;
+}
+
+export interface PrintCheckRequest {
+  readonly type: 'printCheck';
+  readonly jobId: number;
+  /** Unused by request/response jobs (they settle by jobId); keeps the request envelope uniform. */
+  readonly generation?: number;
+  readonly parts: readonly ScenePart[];
+  readonly sculpt?: SerializedSculptField;
+  readonly paint?: SerializedPaintField;
+  readonly flattenBase: boolean;
+  readonly plateSizeMm: readonly [number, number, number];
+  /** Defaults to the fast interactive Print Check resolution. */
+  readonly voxelSizeMm?: number;
+}
+
+export type ExportFormatId = 'stl' | '3mf' | 'glb' | 'usdz';
+
+export interface ExportModelRequest {
+  readonly type: 'exportModel';
+  readonly jobId: number;
+  /** Unused by request/response jobs (they settle by jobId); keeps the request envelope uniform. */
+  readonly generation?: number;
+  readonly parts: readonly ScenePart[];
+  readonly sculpt?: SerializedSculptField;
+  readonly paint?: SerializedPaintField;
+  readonly format: ExportFormatId;
+  readonly finish: FinishId;
+  readonly flattenBase: boolean;
+  readonly name: string;
+  /** Defaults to the crisp 0.5 mm print resolution. */
+  readonly voxelSizeMm?: number;
+  /** STL / 3MF slicer orientation; the worker defaults these to Z-up (`'z'`). */
+  readonly upAxis?: 'y' | 'z';
+  /** Optional preview PNG packed into the USDZ (Quick Look thumbnail). */
+  readonly previewPng?: ArrayBuffer;
+}
+
+export interface CancelJobRequest {
+  readonly type: 'cancel';
+  readonly jobId: number;
+  /** Unused by request/response jobs (they settle by jobId); keeps the request envelope uniform. */
+  readonly generation?: number;
+}
+
+export interface AssetRegisteredResponse {
+  readonly type: 'assetRegistered';
+  readonly jobId: number;
+  readonly assetId: string;
+  readonly triangleCount: number;
+  readonly closed: boolean;
+}
+
+export interface StlParsedResponse {
+  readonly type: 'stlParsed';
+  readonly jobId: number;
+  /** Deterministic content hash → also the `assetId` for the document / AssetStore. */
+  readonly assetId: string;
+  readonly positions: Float32Array;
+  readonly indices: Uint32Array;
+  readonly triangleCount: number;
+  readonly bounds: StlBounds;
+  readonly rawBounds: StlBounds;
+  readonly sizeMm: readonly [number, number, number];
+  readonly centre: readonly [number, number, number];
+  readonly format: 'binary' | 'ascii';
+}
+
+export interface PrintReportResponse {
+  readonly type: 'printReport';
+  readonly jobId: number;
+  readonly report: PrintReport;
+}
+
+export interface ExportReadyResponse {
+  readonly type: 'exportReady';
+  readonly jobId: number;
+  readonly format: ExportFormatId;
+  readonly mime: string;
+  readonly extension: string;
+  /** The finished file (transferred, zero-copy). */
+  readonly buffer: ArrayBuffer;
+  readonly triangleCount: number;
+  readonly voxelSizeMm: number;
+}
+
+export type JobResponse =
+  | AssetRegisteredResponse
+  | StlParsedResponse
+  | PrintReportResponse
+  | ExportReadyResponse;
+
+export type WorkerRequest =
+  | WarmupRequest
+  | BuildRequest
+  | RegisterAssetRequest
+  | ParseStlRequest
+  | PrintCheckRequest
+  | ExportModelRequest
+  | CancelJobRequest;
+export type WorkerResponse = ReadyResponse | ChunksResponse | ErrorResponse | JobResponse;

@@ -10,6 +10,7 @@ import { IDENTITY_TRANSFORM, SHAPE_LABELS } from './factories';
 import { changedFields } from './valueEqual';
 import {
   DOCUMENT_VERSION,
+  getPrintSettings,
   type ClayDocument,
   type DocumentPart,
   type FinishId,
@@ -287,6 +288,35 @@ export function setSculptField(doc: ClayDocument, sculptField: SculptFieldData):
 /** Swaps the paint field (parts / groups / sculpt stay shared by reference). */
 export function setPaintField(doc: ClayDocument, paintField: PaintFieldData): ClayDocument {
   return doc.paintField === paintField ? doc : { ...doc, paintField };
+}
+
+/** Toggles the flat Y = 0 print base (a single undoable document edit). */
+export function setFlattenBase(doc: ClayDocument, enabled: boolean): ClayDocument {
+  const current = getPrintSettings(doc);
+  if (current.flattenBase === enabled) return doc;
+  return { ...doc, printSettings: { ...current, flattenBase: enabled } };
+}
+
+/** Sets the build plate size in mm (each axis clamped to 10..1000). */
+export function setPlateSize(
+  doc: ClayDocument,
+  plateSizeMm: readonly [number, number, number],
+): ClayDocument {
+  const clamp = (v: number): number => Math.max(10, Math.min(1000, Number.isFinite(v) ? v : 100));
+  const next: readonly [number, number, number] = [
+    clamp(plateSizeMm[0]),
+    clamp(plateSizeMm[1]),
+    clamp(plateSizeMm[2]),
+  ];
+  const current = getPrintSettings(doc);
+  if (
+    current.plateSizeMm[0] === next[0] &&
+    current.plateSizeMm[1] === next[1] &&
+    current.plateSizeMm[2] === next[2]
+  ) {
+    return doc;
+  }
+  return { ...doc, printSettings: { ...current, plateSizeMm: next } };
 }
 
 export function addGroup(doc: ClayDocument, group: PartGroup): ClayDocument {

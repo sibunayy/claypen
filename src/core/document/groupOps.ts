@@ -477,6 +477,29 @@ export function applyWorldTransformDelta(
   return next;
 }
 
+/**
+ * Left-multiplies every listed node's WORLD matrix by `matrix` (locks are ignored — used by
+ * document-wide auto-fixes). Nodes must not be descendants of one another; parent groups that
+ * are not listed keep their transform, so each node is re-expressed under its own parent.
+ */
+export function applyWorldMatrixToNodes(
+  doc: ClayDocument,
+  nodeIds: readonly string[],
+  matrix: Mat4,
+): ClayDocument {
+  let next = doc;
+  for (const id of nodeIds) {
+    if (getNodeKind(doc, id) === null) continue;
+    const newWorld = mat4Mul(matrix, worldMatrixOf(doc, id));
+    const parentId = getParentId(doc, id) ?? null;
+    const local = localUnder(doc, parentId, newWorld);
+    next = getGroup(next, id)
+      ? updateGroup(next, id, { transform: local })
+      : updatePart(next, id, { transform: local });
+  }
+  return next;
+}
+
 /** Convenience: world-space translation by `(dx, dy, dz)` mm. */
 export function translateSelection(
   doc: ClayDocument,

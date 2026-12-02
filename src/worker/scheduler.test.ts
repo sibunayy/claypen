@@ -122,7 +122,7 @@ function patchReply(job: WorkerRequest | undefined, touched: string[] = []): Wor
   return {
     type: 'chunks',
     jobId: job && job.type === 'build' ? job.jobId : 0,
-    generation: job ? job.generation : 0,
+    generation: job?.generation ?? 0,
     partIdTable: [],
     chunks: [],
     mode: 'patch',
@@ -134,7 +134,7 @@ function fullReply(job: WorkerRequest | undefined): WorkerResponse {
   return {
     type: 'chunks',
     jobId: job && job.type === 'build' ? job.jobId : 0,
-    generation: job ? job.generation : 0,
+    generation: job?.generation ?? 0,
     partIdTable: [],
     chunks: [],
     mode: 'full',

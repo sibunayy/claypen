@@ -8,13 +8,69 @@ import {
 import { serializeSculptField } from '../core/sdf/sculptField';
 import { EMPTY_SCULPT_FIELD, isSculptFieldEmpty, type SculptFieldData } from '../core/sdf/sculptTypes';
 import type { ScenePart } from '../core/sdf/types';
-import type { BuildMode, ChunksResponse, WorkerRequest, WorkerResponse } from './protocol';
+import type {
+  AssetRegisteredResponse,
+  BuildMode,
+  ChunksResponse,
+  ExportFormatId,
+  ExportReadyResponse,
+  JobResponse,
+  PrintCheckRequest,
+  PrintReportResponse,
+  StlParsedResponse,
+  WorkerRequest,
+  WorkerResponse,
+} from './protocol';
+import type { FinishId } from '../core/document/types';
 
 export interface WorkerLike {
   onmessage: ((ev: { data: WorkerResponse }) => void) | null;
   onerror: ((ev: { message?: string }) => void) | null;
-  postMessage(msg: WorkerRequest): void;
+  postMessage(msg: WorkerRequest, transfer?: Transferable[]): void;
   terminate(): void;
+}
+
+function isJobResponse(msg: WorkerResponse): msg is JobResponse {
+  return (
+    msg.type === 'assetRegistered' ||
+    msg.type === 'stlParsed' ||
+    msg.type === 'printReport' ||
+    msg.type === 'exportReady'
+  );
+}
+
+/** A pending Milestone 6 request/response job (print check, export, STL parse, asset register). */
+interface JobSettler {
+  resolve(response: JobResponse | null): void;
+  reject(error: Error): void;
+}
+
+export interface PrintCheckParams {
+  readonly parts: readonly ScenePart[];
+  readonly sculpt: SculptFieldData;
+  readonly paint: PaintFieldData;
+  readonly flattenBase: boolean;
+  readonly plateSizeMm: PrintCheckRequest['plateSizeMm'];
+  readonly voxelSizeMm?: number;
+}
+
+export interface ExportModelParams {
+  readonly parts: readonly ScenePart[];
+  readonly sculpt: SculptFieldData;
+  readonly paint: PaintFieldData;
+  readonly format: ExportFormatId;
+  readonly finish: FinishId;
+  readonly flattenBase: boolean;
+  readonly name: string;
+  readonly voxelSizeMm?: number;
+  readonly upAxis?: 'y' | 'z';
+  readonly previewPng?: ArrayBuffer;
+}
+
+export interface ExportJob {
+  readonly jobId: number;
+  /** Resolves with the finished file; `null` when cancelled. Rejects on a worker failure. */
+  readonly promise: Promise<ExportReadyResponse | null>;
 }
 
 export type WorkerFactory = () => WorkerLike;
@@ -26,7 +82,8 @@ export function createBrowserGeometryWorker(): WorkerLike {
   const adapter: WorkerLike = {
     onmessage: null,
     onerror: null,
-    postMessage: (msg) => raw.postMessage(msg),
+    postMessage: (msg, transfer) =>
+      transfer && transfer.length > 0 ? raw.postMessage(msg, transfer) : raw.postMessage(msg),
     terminate: () => raw.terminate(),
   };
   raw.onmessage = (ev: MessageEvent<WorkerResponse>) => {
@@ -78,6 +135,14 @@ export class GeometryScheduler {
   private queuedJob: PendingJob | null = null;
   private onWarmupReady: (() => void) | null = null;
   private disposed = false;
+  /** Pending request/response jobs by id (print check, export, parse, asset registration). */
+  private readonly jobs = new Map<number, JobSettler>();
+  /** Main-thread copies of registered assets so a restarted worker can be re-seeded. */
+  private readonly registeredAssets = new Map<
+    string,
+    { positions: Float32Array; indices: Uint32Array }
+  >();
+  private latestPrintJobId = 0;
 
   constructor(factory: WorkerFactory = createBrowserGeometryWorker) {
     this.factory = factory;
@@ -102,6 +167,7 @@ export class GeometryScheduler {
         this.worker.terminate();
         this.worker = null;
       }
+      this.failAllJobs(errMsg);
       if (active && active.generation === this.latestGeneration) {
         active.onError?.(errMsg);
       } else if (active?.deliverIfStale) {
@@ -110,7 +176,133 @@ export class GeometryScheduler {
       this.flushQueue();
     };
     this.worker = w;
+    // A fresh worker has an empty registry: re-seed it with every asset we still hold.
+    for (const [assetId, asset] of this.registeredAssets) {
+      w.postMessage({
+        type: 'registerAsset',
+        jobId: this.nextJobId++,
+        assetId,
+        positions: asset.positions,
+        indices: asset.indices,
+      });
+    }
     return w;
+  }
+
+  // -------------------------------------------------------------------------
+  // Milestone 6 jobs (never part of the live latest-wins generations)
+  // -------------------------------------------------------------------------
+
+  private failAllJobs(message: string): void {
+    const pending = [...this.jobs.values()];
+    this.jobs.clear();
+    for (const job of pending) job.reject(new Error(message));
+  }
+
+  private runJob<T extends JobResponse>(
+    make: (jobId: number) => WorkerRequest,
+    transfer: Transferable[] = [],
+  ): { jobId: number; promise: Promise<T | null> } {
+    if (this.disposed) return { jobId: 0, promise: Promise.resolve(null) };
+    const jobId = this.nextJobId++;
+    const promise = new Promise<T | null>((resolve, reject) => {
+      this.jobs.set(jobId, { resolve: (r) => resolve(r as T | null), reject });
+    });
+    this.ensureWorker().postMessage(make(jobId), transfer);
+    return { jobId, promise };
+  }
+
+  /** True once `registerAsset` was called for `assetId` (synchronous; the worker has it queued in order). */
+  hasAsset(assetId: string): boolean {
+    return this.registeredAssets.has(assetId);
+  }
+
+  /** Cancels a running job: the promise resolves `null` and the worker stops at its next slice. */
+  cancelJob(jobId: number): void {
+    const job = this.jobs.get(jobId);
+    if (!job) return;
+    this.jobs.delete(jobId);
+    this.worker?.postMessage({ type: 'cancel', jobId });
+    job.resolve(null);
+  }
+
+  /**
+   * Seeds the worker with a parsed mesh once (it builds + caches the BVH by `assetId`). By default
+   * the arrays are structured-cloned so the caller (AssetStore) keeps its copy and a restarted
+   * worker can be re-seeded; pass `transfer: true` to hand the buffers over zero-copy instead.
+   */
+  registerAsset(
+    assetId: string,
+    positions: Float32Array,
+    indices: Uint32Array,
+    options: { transfer?: boolean } = {},
+  ): Promise<AssetRegisteredResponse | null> {
+    const transfer = options.transfer === true;
+    if (!transfer) this.registeredAssets.set(assetId, { positions, indices });
+    return this.runJob<AssetRegisteredResponse>(
+      (jobId) => ({ type: 'registerAsset', jobId, assetId, positions, indices }),
+      transfer ? [positions.buffer, indices.buffer] : [],
+    ).promise;
+  }
+
+  /** Parses an STL off the main thread. The input buffer is transferred (neutered) by default. */
+  parseStl(
+    buffer: ArrayBuffer,
+    options: { zUpToYUp?: boolean; groundBase?: boolean; copyInput?: boolean } = {},
+  ): Promise<StlParsedResponse | null> {
+    return this.runJob<StlParsedResponse>(
+      (jobId) => ({
+        type: 'parseStl',
+        jobId,
+        buffer,
+        ...(options.zUpToYUp !== undefined ? { zUpToYUp: options.zUpToYUp } : {}),
+        ...(options.groundBase !== undefined ? { groundBase: options.groundBase } : {}),
+      }),
+      options.copyInput ? [] : [buffer],
+    ).promise;
+  }
+
+  /** Builds the print mesh and checks it. A newer print check supersedes (resolves `null`) the older. */
+  printCheck(params: PrintCheckParams): Promise<PrintReportResponse | null> {
+    if (this.latestPrintJobId !== 0) this.cancelJob(this.latestPrintJobId);
+    const job = this.runJob<PrintReportResponse>((jobId) => ({
+      type: 'printCheck',
+      jobId,
+      parts: params.parts,
+      flattenBase: params.flattenBase,
+      plateSizeMm: params.plateSizeMm,
+      ...(params.voxelSizeMm !== undefined ? { voxelSizeMm: params.voxelSizeMm } : {}),
+      ...(isSculptFieldEmpty(params.sculpt)
+        ? {}
+        : { sculpt: serializeSculptField(params.sculpt, { copy: false }) }),
+      ...(isPaintFieldEmpty(params.paint) ? {} : { paint: serializePaintField(params.paint) }),
+    }));
+    this.latestPrintJobId = job.jobId;
+    return job.promise;
+  }
+
+  /** Meshes at crisp 0.5 mm and encodes `format`; the file comes back as a transferred ArrayBuffer. */
+  exportModel(params: ExportModelParams): ExportJob {
+    const job = this.runJob<ExportReadyResponse>(
+      (jobId) => ({
+        type: 'exportModel',
+        jobId,
+        parts: params.parts,
+        format: params.format,
+        finish: params.finish,
+        flattenBase: params.flattenBase,
+        name: params.name,
+        ...(params.voxelSizeMm !== undefined ? { voxelSizeMm: params.voxelSizeMm } : {}),
+        ...(params.upAxis !== undefined ? { upAxis: params.upAxis } : {}),
+        ...(params.previewPng ? { previewPng: params.previewPng } : {}),
+        ...(isSculptFieldEmpty(params.sculpt)
+          ? {}
+          : { sculpt: serializeSculptField(params.sculpt, { copy: false }) }),
+        ...(isPaintFieldEmpty(params.paint) ? {} : { paint: serializePaintField(params.paint) }),
+      }),
+      params.previewPng ? [params.previewPng] : [],
+    );
+    return { jobId: job.jobId, promise: job.promise };
   }
 
   /** Backwards-compatible full build of an unsculpted, unpainted scene. */
@@ -259,6 +451,24 @@ export class GeometryScheduler {
       return;
     }
 
+    // Request/response jobs settle by id and never touch the live build bookkeeping.
+    if (isJobResponse(msg)) {
+      const job = this.jobs.get(msg.jobId);
+      if (job) {
+        this.jobs.delete(msg.jobId);
+        if (this.latestPrintJobId === msg.jobId) this.latestPrintJobId = 0;
+        job.resolve(msg);
+      }
+      return;
+    }
+    if (msg.type === 'error' && this.jobs.has(msg.jobId)) {
+      const job = this.jobs.get(msg.jobId);
+      this.jobs.delete(msg.jobId);
+      if (this.latestPrintJobId === msg.jobId) this.latestPrintJobId = 0;
+      job?.reject(new Error(msg.message));
+      return;
+    }
+
     const active = this.activeJob;
     this.activeJob = null;
 
@@ -298,6 +508,10 @@ export class GeometryScheduler {
     this.disposed = true;
     this.activeJob = null;
     this.queuedJob = null;
+    const pending = [...this.jobs.values()];
+    this.jobs.clear();
+    for (const job of pending) job.resolve(null);
+    this.registeredAssets.clear();
     if (this.worker) {
       this.worker.terminate();
       this.worker = null;

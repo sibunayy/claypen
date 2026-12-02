@@ -3,7 +3,8 @@
   left: 0;
   right: 0;
   bottom: calc(var(--safe-bottom) + var(--space-24));
-  z-index: calc(var(--z-sheet) + 1);
+  /* Above modals, so "Saved …" toasts stay readable while a sheet is open. */
+  z-index: calc(var(--z-modal) + 1);
   display: flex;
   justify-content: center;
   pointer-events: none;

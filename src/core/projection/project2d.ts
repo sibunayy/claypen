@@ -30,6 +30,7 @@ import {
 import { computeLocalBox } from '../sdf/bounds';
 import { sampleShapeContour } from '../sdf/contour';
 import { resolveEyeGeometry } from '../sdf/eyes';
+import { importedMeshLocalBox, type MeshGeometryRegistry } from '../sdf/importedMesh';
 import { limbPointRadii, limbRadii } from '../sdf/limb';
 import { profileScaleAt, resolveSideProfile } from '../sdf/primitives';
 import { sampleSmileArc, smileRadius } from '../sdf/smile';
@@ -306,9 +307,54 @@ function buildEyesBody(part: ScenePart, view: ProjectionView, mirror: boolean, r
   return { outline: convexHull(all), rings, pieces: rings.map((r) => r.slice()), spine: null, spineRadii: [] };
 }
 
-function buildBody(part: ScenePart, view: ProjectionView, mirror: boolean): ProjectedBody {
+/** Max mesh vertices sampled into the 2D hull (keeps projection O(1) for multi-MB meshes). */
+const MAX_HULL_SAMPLES = 3000;
+
+/**
+ * Imported mesh silhouette: convex hull of the (sub-sampled) mesh vertices pushed through the
+ * part transform, or of the local bounding-box corners until the asset geometry is available.
+ */
+function buildImportedBody(
+  part: ScenePart,
+  view: ProjectionView,
+  mirror: boolean,
+  rot: Mat3,
+  geometry: MeshGeometryRegistry | undefined,
+): ProjectedBody {
+  const points: Vec2[] = [];
+  const assetId = part.params.assetId;
+  const positions = assetId === undefined ? undefined : geometry?.get(assetId)?.positions;
+  if (positions && positions.length >= 3) {
+    const count = Math.floor(positions.length / 3);
+    const stride = Math.max(1, Math.ceil(count / MAX_HULL_SAMPLES));
+    for (let i = 0; i < count; i += stride) {
+      const local: Vec3 = [positions[i * 3] ?? 0, positions[i * 3 + 1] ?? 0, positions[i * 3 + 2] ?? 0];
+      points.push(projectWorld(view, transformPoint(part.transform, local, rot), mirror));
+    }
+  } else {
+    const box = importedMeshLocalBox(part.params);
+    for (const x of [box.min[0], box.max[0]]) {
+      for (const y of [box.min[1], box.max[1]]) {
+        for (const z of [box.min[2], box.max[2]]) {
+          points.push(projectWorld(view, transformPoint(part.transform, [x, y, z], rot), mirror));
+        }
+      }
+    }
+  }
+  const hull = convexHull(points);
+  return { outline: hull, rings: [], pieces: hull.length >= 3 ? [hull] : [], spine: null, spineRadii: [] };
+}
+
+function buildBody(
+  part: ScenePart,
+  view: ProjectionView,
+  mirror: boolean,
+  geometry?: MeshGeometryRegistry,
+): ProjectedBody {
   const rot = rotationMatrixOf(part.transform);
   switch (part.shape) {
+    case 'importedMesh':
+      return buildImportedBody(part, view, mirror, rot, geometry);
     case 'limb': {
       const spine = (part.params.spine ?? []).map((p): Vec3 => [p[0], p[1], p[2]]);
       const { r0, r1 } = limbRadii(part.params);
@@ -335,7 +381,12 @@ function buildBody(part: ScenePart, view: ProjectionView, mirror: boolean): Proj
  * bounds add conservative bevel padding); round 3D kinds already have exact boxes.
  */
 function tightLocalBox(part: ScenePart): ReturnType<typeof computeLocalBox> {
-  if (part.shape === 'limb' || part.shape === 'eyes' || part.shape === 'smile') {
+  if (
+    part.shape === 'limb' ||
+    part.shape === 'eyes' ||
+    part.shape === 'smile' ||
+    part.shape === 'importedMesh'
+  ) {
     return computeLocalBox(part);
   }
   const contour = sampleShapeContour(part.shape, part.params);
@@ -401,7 +452,11 @@ function buildHandles(part: ScenePart, view: ProjectionView): ProjectedHandles {
   };
   if (view === 'front') return base;
 
-  const extruded = part.shape !== 'limb' && part.shape !== 'eyes' && part.shape !== 'smile';
+  const extruded =
+    part.shape !== 'limb' &&
+    part.shape !== 'eyes' &&
+    part.shape !== 'smile' &&
+    part.shape !== 'importedMesh';
   let frontTaper: Vec2 | null = null;
   let backTaper: Vec2 | null = null;
   if (extruded) {
@@ -434,14 +489,23 @@ const projectionCache = new WeakMap<ScenePart, Map<ProjectionView, ProjectedPart
  * Projects one part onto the Front or Side view. Results are memoised per immutable
  * `ScenePart` object (the document compiler keeps that identity stable for untouched parts).
  */
-export function projectPart(part: ScenePart, view: ProjectionView): ProjectedPart {
+export function projectPart(
+  part: ScenePart,
+  view: ProjectionView,
+  geometry?: MeshGeometryRegistry,
+): ProjectedPart {
+  // An imported mesh without its asset yet falls back to a box hull; never memoise that, so the
+  // real silhouette appears the moment the asset registers.
+  const assetReady =
+    part.shape !== 'importedMesh' ||
+    (part.params.assetId !== undefined && geometry?.has(part.params.assetId) === true);
   let perView = projectionCache.get(part);
-  const cached = perView?.get(view);
+  const cached = assetReady ? perView?.get(view) : undefined;
   if (cached) return cached;
 
-  const bodies: ProjectedBody[] = [buildBody(part, view, false)];
+  const bodies: ProjectedBody[] = [buildBody(part, view, false, geometry)];
   // Mirroring flips world X, which is invisible in the Side (ZY) projection.
-  if (part.mirrorX && view === 'front') bodies.push(buildBody(part, view, true));
+  if (part.mirrorX && view === 'front') bodies.push(buildBody(part, view, true, geometry));
 
   const bounds = mergeBounds(bodies.map((b) => polygonsBounds(b.pieces.length > 0 ? b.pieces : [b.outline])));
   const projected: ProjectedPart = {
@@ -452,19 +516,25 @@ export function projectPart(part: ScenePart, view: ProjectionView): ProjectedPar
     bounds,
     handles: buildHandles(part, view),
   };
-  if (!perView) {
-    perView = new Map();
-    projectionCache.set(part, perView);
+  if (assetReady) {
+    if (!perView) {
+      perView = new Map();
+      projectionCache.set(part, perView);
+    }
+    perView.set(view, projected);
   }
-  perView.set(view, projected);
   return projected;
 }
 
 /** Spec-named alias of projectPart. */
 export const projectPartTo2D = projectPart;
 
-export function projectParts(parts: readonly ScenePart[], view: ProjectionView): ProjectedPart[] {
-  return parts.map((p) => projectPart(p, view));
+export function projectParts(
+  parts: readonly ScenePart[],
+  view: ProjectionView,
+  geometry?: MeshGeometryRegistry,
+): ProjectedPart[] {
+  return parts.map((p) => projectPart(p, view, geometry));
 }
 
 /**
@@ -577,7 +647,15 @@ function projectDocumentPartCached(
   transform: PartTransform,
   mirrored: boolean,
   view: ProjectionView,
+  geometry?: MeshGeometryRegistry,
 ): ProjectedPart {
+  // Imported meshes whose asset is still loading are never memoised (see `projectPart`).
+  if (
+    part.shape === 'importedMesh' &&
+    !(part.params.assetId !== undefined && geometry?.has(part.params.assetId) === true)
+  ) {
+    return projectPart({ ...part, transform, mirrorX: mirrored }, view, geometry);
+  }
   const cached = documentProjectionCache.get(part);
   if (
     cached &&
@@ -590,7 +668,7 @@ function projectDocumentPartCached(
   }
 
   const scene: ScenePart = { ...part, transform, mirrorX: mirrored };
-  const projected = projectPart(scene, view);
+  const projected = projectPart(scene, view, geometry);
   if (
     cached &&
     cached.groups === doc.groups &&
@@ -617,6 +695,7 @@ export function projectDocumentPart(
   doc: ClayDocument,
   partId: string,
   view: ProjectionView,
+  geometry?: MeshGeometryRegistry,
 ): ProjectedPart | null {
   const part = doc.parts.find((p) => p.id === partId);
   if (!part || !isEffectivelyVisible(doc, part.id)) return null;
@@ -627,17 +706,29 @@ export function projectDocumentPart(
     transform,
     isEffectivelyMirrored(doc, part.id),
     view,
+    geometry,
   );
 }
 
 /** Every visible document part projected onto `view` in document order. */
-export function projectDocumentParts(doc: ClayDocument, view: ProjectionView): ProjectedPart[] {
+export function projectDocumentParts(
+  doc: ClayDocument,
+  view: ProjectionView,
+  geometry?: MeshGeometryRegistry,
+): ProjectedPart[] {
   const out: ProjectedPart[] = [];
   for (const part of doc.parts) {
     if (!isEffectivelyVisible(doc, part.id)) continue;
     const transform = getEffectiveTransform(doc, part.id) ?? part.transform;
     out.push(
-      projectDocumentPartCached(doc, part, transform, isEffectivelyMirrored(doc, part.id), view),
+      projectDocumentPartCached(
+        doc,
+        part,
+        transform,
+        isEffectivelyMirrored(doc, part.id),
+        view,
+        geometry,
+      ),
     );
   }
   return out;

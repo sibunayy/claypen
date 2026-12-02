@@ -88,6 +88,12 @@ export function StudioViewport3D() {
           toggleProjection: () => controller?.toggleProjection(),
           setGizmoMode: (mode) => controller?.setGizmoMode(mode),
           cancelTransform: () => controller?.cancelTransform(),
+          getScheduler: () => controller?.getScheduler() ?? null,
+          runPrintCheck: (plate) => controller?.runPrintCheck(plate) ?? Promise.resolve(null),
+          runExport: (format, options) => controller?.runExport(format, options) ?? null,
+          setPrintHighlights: (report) => controller?.setPrintHighlights(report),
+          capturePreviewPng: (maxSize) => controller?.capturePreviewPng(maxSize) ?? '',
+          importStlBuffer: (buffer, name) => controller?.importStlBuffer(buffer, name) ?? null,
         });
         controller.setProjectionMode(useUIStore.getState().cameraProjection);
         controller.setInsets(measurePaneInsets(root));

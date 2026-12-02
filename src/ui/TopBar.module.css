@@ -71,6 +71,7 @@
 }
 
 .iconButton {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -194,4 +195,24 @@
   background: var(--surface-segment-thumb);
   color: var(--text-primary);
   box-shadow: var(--shadow-control);
+}
+
+/* Print Check status: a quiet dot, never flashing. Sage = all four pass, amber = needs a look. */
+.statusDot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--surface-opaque);
+  pointer-events: none;
+}
+
+.statusDot[data-status='ok'] {
+  background: var(--status-ok);
+}
+
+.statusDot[data-status='attention'] {
+  background: var(--status-warn);
 }

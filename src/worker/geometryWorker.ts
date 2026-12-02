@@ -5,6 +5,15 @@ import {
 } from '../core/mesher/chunkManager';
 import { deserializePaintField } from '../core/sdf/paintField';
 import { deserializeSculptField } from '../core/sdf/sculptField';
+import { WorkerAssetRegistry } from './assetRegistry';
+import {
+  runExportModel,
+  runParseStl,
+  runPrintCheck,
+  runRegisterAsset,
+  type JobContext,
+  type JobOutput,
+} from './printJobs';
 import type { BuildRequest, WorkerRequest, WorkerResponse } from './protocol';
 
 interface WorkerScopeLike {
@@ -15,6 +24,11 @@ interface WorkerScopeLike {
 const ctx = self as unknown as WorkerScopeLike;
 
 let latestGeneration = 0;
+
+/** Imported-mesh BVHs, built once per content hash and shared by builds, checks and exports. */
+const assets = new WorkerAssetRegistry();
+/** Job ids the main thread cancelled (print check superseded / export dismissed). */
+const cancelledJobs = new Set<number>();
 
 const yieldToMacrotask = (): Promise<void> =>
   new Promise((resolve) => {
@@ -28,10 +42,11 @@ async function runBuild(
   const sculpt = msg.sculpt ? deserializeSculptField(msg.sculpt) : undefined;
   const paint = msg.paint ? deserializePaintField(msg.paint) : undefined;
   const aborted = (): boolean => msg.generation < latestGeneration;
+  const parts = assets.resolve(msg.parts);
 
   if (msg.mode === 'patch' && msg.dirtyBounds) {
     const patch = await buildDirtyChunksAsync(
-      msg.parts,
+      parts,
       msg.voxelSize,
       msg.dirtyBounds,
       aborted,
@@ -43,7 +58,7 @@ async function runBuild(
   }
 
   const full = await buildSceneChunksAsync(
-    msg.parts,
+    parts,
     msg.voxelSize,
     aborted,
     yieldToMacrotask,
@@ -53,13 +68,63 @@ async function runBuild(
   return full ? { result: full } : null;
 }
 
+/**
+ * Runs a Milestone 6 request/response job (asset registration, STL parse, print check, export).
+ * Failures reply with an `error` carrying the job id; cancelled jobs reply with nothing.
+ */
+async function handleJob(msg: WorkerRequest): Promise<void> {
+  if (
+    msg.type !== 'registerAsset' &&
+    msg.type !== 'parseStl' &&
+    msg.type !== 'printCheck' &&
+    msg.type !== 'exportModel'
+  ) {
+    return;
+  }
+  const jobCtx: JobContext = {
+    registry: assets,
+    shouldAbort: () => cancelledJobs.has(msg.jobId),
+    yieldFn: yieldToMacrotask,
+  };
+  try {
+    let out: JobOutput<WorkerResponse> | null;
+    switch (msg.type) {
+      case 'registerAsset':
+        out = runRegisterAsset(msg, assets);
+        break;
+      case 'parseStl':
+        out = runParseStl(msg);
+        break;
+      case 'printCheck':
+        out = await runPrintCheck(msg, jobCtx);
+        break;
+      case 'exportModel':
+        out = await runExportModel(msg, jobCtx);
+        break;
+    }
+    if (out) ctx.postMessage(out.response, out.transfer);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Geometry worker job failed';
+    ctx.postMessage({ type: 'error', jobId: msg.jobId, generation: 0, message }, []);
+  } finally {
+    cancelledJobs.delete(msg.jobId);
+  }
+}
+
 ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
   const msg = ev.data;
   if (msg.type === 'warmup') {
     ctx.postMessage({ type: 'ready', jobId: msg.jobId, generation: msg.generation }, []);
     return;
   }
-  if (msg.type !== 'build') return;
+  if (msg.type === 'cancel') {
+    cancelledJobs.add(msg.jobId);
+    return;
+  }
+  if (msg.type !== 'build') {
+    await handleJob(msg);
+    return;
+  }
 
   if (msg.generation < latestGeneration) {
     return;

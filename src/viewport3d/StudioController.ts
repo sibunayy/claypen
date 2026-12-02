@@ -27,8 +27,18 @@ import {
   type ClayFinishId,
   type GizmoMode,
 } from '../store/uiStore';
-import type { ChunksResponse, TransferredChunk } from '../worker/protocol';
-import { GeometryScheduler } from '../worker/scheduler';
+import { hasAsset, subscribeAssets, syncAssetsToWorker } from '../assets/assetStore';
+import { documentToSceneParts } from '../core/document/toSceneParts';
+import { getPrintSettings } from '../core/document/types';
+import type { PrintReport } from '../core/print/printChecker';
+import { importStlBuffer as importStlIntoDocument, type ImportOutcome } from '../io/importFile';
+import type {
+  ChunksResponse,
+  ExportFormatId,
+  PrintReportResponse,
+  TransferredChunk,
+} from '../worker/protocol';
+import { GeometryScheduler, type ExportJob } from '../worker/scheduler';
 import {
   CAMERA_EASE_MS,
   CAMERA_FOV_DEG,
@@ -54,7 +64,17 @@ import {
   type StrokeHost,
   type SurfaceHit,
 } from './sculptInput';
+import { PrintOverlay3D } from './printOverlay3d';
 import { SnapGuides3D } from './snapGuides3d';
+
+/** Options for `StudioController.runExport`. */
+export interface RunExportOptions {
+  readonly previewPng?: ArrayBuffer;
+}
+
+/** Neutral studio ground behind a captured preview (the canvas itself is transparent). */
+const PREVIEW_BACKGROUND_TOP = '#ECEAE6';
+const PREVIEW_BACKGROUND_BOTTOM = '#D9D6D1';
 
 /** Pause after a stroke ends before the crisp (0.7 mm) rebuild heals chunk borders. */
 const FINALIZE_DEBOUNCE_MS = 60;
@@ -177,6 +197,8 @@ export class StudioController {
   private readonly input: PointerRouter;
   private ring: HoverRing | null = null;
   private snapGuides: SnapGuides3D | null = null;
+  private printOverlay: PrintOverlay3D | null = null;
+  private unsubscribeAssets: (() => void) | null = null;
   private gizmo: Gizmo3D | null = null;
   private gizmoIds: readonly string[] = [];
   private gizmoPivotWorld: Vec3 | null = null;
@@ -403,8 +425,17 @@ export class StudioController {
     this.ring = new HoverRing(this.scene);
     this.snapGuides = new SnapGuides3D(this.scene);
     this.gizmo = new Gizmo3D(this.scene, this.gizmoHost);
+    this.printOverlay = new PrintOverlay3D(this.scene, () => this.invalidate());
     this.sculpt = new SculptInput(this.strokeHost);
     this.input = new PointerRouter(this.canvas, this.routerHost, this.sculpt);
+
+    // Imported meshes live once in the AssetStore and once in the worker; keep them in step.
+    this.ensureAssets(documentToSceneParts(useDocumentStore.getState().history.present));
+    this.unsubscribeAssets = subscribeAssets(() => {
+      if (this.disposed) return;
+      // A mesh arrived (hydrated / imported): rebuild so parts that were boxes become the real thing.
+      if (this.ensureAssets(this.currentParts)) this.retry();
+    });
 
     this.bindEvents();
     this.bindDprListener();
@@ -579,6 +610,7 @@ export class StudioController {
     interactive: boolean = false,
     options: SetPartsOptions = {},
   ): void {
+    this.ensureAssets(parts);
     this.currentParts = parts;
     if (options.sculptField) this.currentSculpt = options.sculptField;
     if (options.paintField) this.currentPaint = options.paintField;
@@ -688,6 +720,7 @@ export class StudioController {
     paint: PaintFieldData,
   ): void {
     if (this.disposed) return;
+    this.ensureAssets(parts);
     this.currentParts = parts;
     this.currentSculpt = sculpt;
     this.currentPaint = paint;
@@ -710,6 +743,124 @@ export class StudioController {
   retry(): void {
     if (this.currentParts.length > 0) {
       this.setParts(this.currentParts, this.lastMeshedVoxelSize >= DRAFT_VOXEL_SIZE);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Milestone 6: assets, print check, export, preview capture. The studio owns the ONE geometry
+  // worker; every other surface (popover, export sheet, drop overlay) goes through these.
+  // ---------------------------------------------------------------------------
+
+  /** The app's single geometry scheduler (shared with Print Check, Export and file import). */
+  getScheduler(): GeometryScheduler {
+    return this.scheduler;
+  }
+
+  /**
+   * Registers every imported mesh `parts` reference with the worker (posted synchronously, so a
+   * build requested next already sees it). Returns true when something new was registered.
+   */
+  private ensureAssets(parts: readonly ScenePart[]): boolean {
+    if (this.disposed) return false;
+    let needsRegistering = false;
+    for (const part of parts) {
+      const id = part.shape === 'importedMesh' ? part.params.assetId : undefined;
+      if (id !== undefined && hasAsset(id) && !this.scheduler.hasAsset(id)) {
+        needsRegistering = true;
+        break;
+      }
+    }
+    if (needsRegistering) void syncAssetsToWorker(this.scheduler, parts).catch(() => undefined);
+    return needsRegistering;
+  }
+
+  /** Print Check on the live document. A newer check supersedes (resolves `null`) an older one. */
+  runPrintCheck(plateSizeMm: readonly [number, number, number]): Promise<PrintReportResponse | null> {
+    const doc = useDocumentStore.getState().history.present;
+    const parts = documentToSceneParts(doc);
+    this.ensureAssets(parts);
+    return this.scheduler.printCheck({
+      parts,
+      sculpt: doc.sculptField,
+      paint: doc.paintField,
+      flattenBase: getPrintSettings(doc).flattenBase,
+      plateSizeMm,
+    });
+  }
+
+  /** Meshes the live document at crisp 0.5 mm and encodes `format` in the worker. */
+  runExport(format: ExportFormatId, options: RunExportOptions = {}): ExportJob {
+    const doc = useDocumentStore.getState().history.present;
+    const parts = documentToSceneParts(doc);
+    this.ensureAssets(parts);
+    return this.scheduler.exportModel({
+      parts,
+      sculpt: doc.sculptField,
+      paint: doc.paintField,
+      format,
+      finish: doc.finish,
+      flattenBase: getPrintSettings(doc).flattenBase,
+      name: doc.title,
+      // Slicers are Z-up (the worker default); GLB and USDZ stay Y-up.
+      ...(format === 'stl' || format === '3mf' ? { upAxis: 'z' as const } : {}),
+      ...(options.previewPng ? { previewPng: options.previewPng } : {}),
+    });
+  }
+
+  /** Imports STL bytes through the shared worker (used by the drop overlay and file picker). */
+  importStlBuffer(buffer: ArrayBuffer, name: string): Promise<ImportOutcome> {
+    return importStlIntoDocument(buffer, name, this.scheduler);
+  }
+
+  /** Shows (or clears with `null`) the amber thin-wall / coral floating-piece highlights. */
+  setPrintHighlights(report: PrintReport | null): void {
+    this.printOverlay?.setHighlights(report);
+  }
+
+  /**
+   * Renders the scene RIGHT NOW and copies it out in the same task, so the read can never hit a
+   * cleared WebGL drawing buffer. Helpers (gizmo, hover ring, highlights, ghost) are hidden for
+   * the shot. Returns a `data:image/png` URL downscaled so its longest side is ≤ `maxSize`, or
+   * `''` when there is no live context.
+   */
+  capturePreviewPng(maxSize = 512): string {
+    if (this.disposed || this.contextLost) return '';
+    const hidden: THREE.Object3D[] = [];
+    for (const child of this.scene.children) {
+      const keep =
+        child === this.clayGroup ||
+        child === this.groundMesh ||
+        child === this.contactMesh ||
+        (child as THREE.Light).isLight === true;
+      if (!keep && child.visible) {
+        child.visible = false;
+        hidden.push(child);
+      }
+    }
+    try {
+      this.camera.updateMatrixWorld();
+      this.renderer.render(this.scene, this.camera);
+      const src = this.canvas;
+      if (src.width === 0 || src.height === 0) return '';
+      const scale = Math.min(1, Math.max(32, maxSize) / Math.max(src.width, src.height));
+      const w = Math.max(1, Math.round(src.width * scale));
+      const h = Math.max(1, Math.round(src.height * scale));
+      const out = document.createElement('canvas');
+      out.width = w;
+      out.height = h;
+      const ctx = out.getContext('2d');
+      if (!ctx) return '';
+      const ground = ctx.createLinearGradient(0, 0, 0, h);
+      ground.addColorStop(0, PREVIEW_BACKGROUND_TOP);
+      ground.addColorStop(1, PREVIEW_BACKGROUND_BOTTOM);
+      ctx.fillStyle = ground;
+      ctx.fillRect(0, 0, w, h);
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(src, 0, 0, w, h); // same task as render(): the buffer is still intact
+      return out.toDataURL('image/png');
+    } finally {
+      for (const child of hidden) child.visible = true;
+      this.invalidate();
     }
   }
 
@@ -1345,6 +1496,7 @@ export class StudioController {
       this.ghostGroup = null;
     }
     this.disposeChunkMeshes();
+    this.printOverlay?.releaseGpu();
     this.gizmo?.dispose();
     this.gizmo = null;
     this.snapGuides?.dispose();
@@ -1409,6 +1561,7 @@ export class StudioController {
     this.ring = new HoverRing(this.scene);
     this.snapGuides = new SnapGuides3D(this.scene);
     this.gizmo = new Gizmo3D(this.scene, this.gizmoHost);
+    this.printOverlay?.rebuild();
     this.refreshGizmo();
     this.invalidate();
   };
@@ -1498,6 +1651,10 @@ export class StudioController {
     this.gizmo = null;
     this.snapGuides?.dispose();
     this.snapGuides = null;
+    this.printOverlay?.dispose();
+    this.printOverlay = null;
+    this.unsubscribeAssets?.();
+    this.unsubscribeAssets = null;
     this.scheduler.dispose();
     this.disposeChunkMeshes();
     if (this.ghostGroup) {

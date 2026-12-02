@@ -2,6 +2,7 @@
 // events, multi-touch gestures, Apple Pencil handling, camera and rendering all live here, so a
 // pointermove never causes a React render. Drawing is render-on-demand via `requestDraw()`.
 
+import { getMeshGeometryRegistry, subscribeAssets } from '../assets/assetStore';
 import { documentToSceneParts } from '../core/document/toSceneParts';
 import type { DocumentPart } from '../core/document/types';
 import type { Vec2 } from '../core/geometry/transforms';
@@ -172,6 +173,8 @@ export class SketchController {
     this.bindDprListener();
 
     this.cleanups.push(
+      // A newly imported mesh turns its box stand-in into a true silhouette: redraw once.
+      subscribeAssets(() => this.requestDraw()),
       useDocumentStore.subscribe((state, prev) => {
         if (state.selectedPartId !== prev.selectedPartId) this.engine.resetSelection();
         this.requestDraw();
@@ -526,7 +529,9 @@ export class SketchController {
   /** Test / debug hook: projected silhouette bounds of a part in the current view. */
   debugPartBounds(partId: string): { minU: number; maxU: number; minV: number; maxV: number } | null {
     const scene = documentToSceneParts(useDocumentStore.getState().history.present).find((p) => p.id === partId);
-    return scene ? projectPartTo2D(scene, useDocumentStore.getState().activeView2d).bounds : null;
+    return scene
+      ? projectPartTo2D(scene, useDocumentStore.getState().activeView2d, getMeshGeometryRegistry()).bounds
+      : null;
   }
 
   dispose(): void {

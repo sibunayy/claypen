@@ -16,6 +16,7 @@ interface CachedScene {
   transform: PartTransform;
   mirrorX: boolean;
   operation: PartOperation;
+  flatten: boolean;
   scene: ScenePart;
 }
 
@@ -35,17 +36,22 @@ function compilePart(
   transform: PartTransform,
   mirrored: boolean,
   operation: PartOperation,
+  flattenBase: boolean = false,
 ): ScenePart {
+  // Flatten Base clips every ADDITIVE part at the print bed (Y = 0); cut-outs are left alone.
+  const flatten = flattenBase && operation === 'add' && part.flattenBaseY === undefined;
   const hit = sceneCache.get(part);
   if (
     hit &&
     hit.transform === transform &&
     hit.mirrorX === mirrored &&
-    hit.operation === operation
+    hit.operation === operation &&
+    hit.flatten === flatten
   ) {
     return hit.scene;
   }
 
+  const flattenBaseY = flatten ? 0 : part.flattenBaseY;
   const scene: ScenePart = {
     id: part.id,
     shape: part.shape,
@@ -55,9 +61,9 @@ function compilePart(
     colour: part.colour,
     operation,
     mirrorX: mirrored,
-    ...(part.flattenBaseY !== undefined ? { flattenBaseY: part.flattenBaseY } : {}),
+    ...(flattenBaseY !== undefined ? { flattenBaseY } : {}),
   };
-  sceneCache.set(part, { transform, mirrorX: mirrored, operation, scene });
+  sceneCache.set(part, { transform, mirrorX: mirrored, operation, flatten, scene });
   return scene;
 }
 
@@ -69,6 +75,7 @@ function compilePart(
  */
 export function documentToSceneParts(doc: ClayDocument): ScenePart[] {
   const index = getHierarchyIndex(doc);
+  const flattenBase = doc.printSettings?.flattenBase === true;
   const out: ScenePart[] = [];
   for (const part of doc.parts) {
     if (!index.partVisible(part)) continue;
@@ -78,6 +85,7 @@ export function documentToSceneParts(doc: ClayDocument): ScenePart[] {
         index.partTransform(part),
         index.partMirrored(part),
         compiledOperation(part),
+        flattenBase,
       ),
     );
   }

@@ -41,6 +41,7 @@ export const SHAPE_LABELS: Record<ShapeKind, string> = {
   limb: 'Limb',
   eyes: 'Eyes',
   smile: 'Smile',
+  importedMesh: 'Imported Model',
 };
 
 export interface BasePartInit {
@@ -245,6 +246,34 @@ export function createSmilePart(init: SmilePartInit): DocumentPart {
     meltRadius: mode === 'crease' ? 1.2 : 1.0,
     operation: mode === 'crease' ? 'subtract' : 'add',
   });
+}
+
+export interface ImportedMeshPartInit extends BasePartInit {
+  /** Content-hash id of the mesh in the asset registry. */
+  assetId: string;
+  /** Local (centred, unscaled) AABB of the mesh in mm. */
+  meshMin: readonly [number, number, number];
+  meshMax: readonly [number, number, number];
+}
+
+/** A part that references an imported mesh strictly by `assetId` (never holds the triangles). */
+export function createImportedMeshPart(init: ImportedMeshPartInit): DocumentPart {
+  const hx = (init.meshMax[0] - init.meshMin[0]) * 0.5;
+  const hy = (init.meshMax[1] - init.meshMin[1]) * 0.5;
+  const hz = (init.meshMax[2] - init.meshMin[2]) * 0.5;
+  return basePart(
+    init,
+    'importedMesh',
+    {
+      radius: Math.max(hx, hy, hz, 1),
+      roundness: 0,
+      halfThickness: Math.max(hz, 0.5),
+      assetId: init.assetId,
+      meshMin: [init.meshMin[0], init.meshMin[1], init.meshMin[2]],
+      meshMax: [init.meshMax[0], init.meshMax[1], init.meshMax[2]],
+    },
+    { meltRadius: 1.5, operation: 'add' },
+  );
 }
 
 /** Tube radius (mm) at the thickest end of a limb part, used by UI hit slop and framing. */

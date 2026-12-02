@@ -14,6 +14,12 @@ import {
 } from './Icons';
 import styles from './TopBar.module.css';
 
+const PRINT_STATUS_LABEL = {
+  unknown: '',
+  ok: ', ready to print',
+  attention: ', needs a look',
+} as const;
+
 export function TopBar() {
   const viewMode = useUIStore((s) => s.viewMode);
   const compact = useUIStore((s) => s.compact);
@@ -34,6 +40,11 @@ export function TopBar() {
   const togglePanel = useUIStore((s) => s.togglePanel);
   const setBottomSheetSnap = useUIStore((s) => s.setBottomSheetSnap);
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
+  const printCheckOpen = useUIStore((s) => s.printCheckOpen);
+  const exportOpen = useUIStore((s) => s.exportOpen);
+  const printStatus = useUIStore((s) => s.printStatus);
+  const setPrintCheckOpen = useUIStore((s) => s.setPrintCheckOpen);
+  const setExportOpen = useUIStore((s) => s.setExportOpen);
 
   const [editingTitle, setEditingTitle] = useState(false);
   const [draftTitle, setDraftTitle] = useState(projectTitle);
@@ -215,21 +226,36 @@ export function TopBar() {
             <>
               <button
                 type="button"
-                className={`${styles.iconButton} ${styles.inactive}`}
-                aria-disabled="true"
-                aria-label="Print Check"
-                tabIndex={-1}
-                title="Print Check (coming in Milestone 6)"
+                className={`${styles.iconButton} ${printCheckOpen ? styles.iconButtonActive : ''}`}
+                aria-label={`Print Check${PRINT_STATUS_LABEL[printStatus]}`}
+                aria-haspopup="dialog"
+                aria-expanded={printCheckOpen}
+                title="Print Check"
+                data-print-check-button="true"
+                data-print-status={printStatus}
+                onClick={(e) => {
+                  // Safari doesn't focus a button on tap: do it so the sheet can hand focus back.
+                  e.currentTarget.focus();
+                  setPrintCheckOpen(true);
+                }}
               >
                 <IconPrintCheck />
+                {printStatus !== 'unknown' && (
+                  <span className={styles.statusDot} data-status={printStatus} aria-hidden="true" />
+                )}
               </button>
               <button
                 type="button"
-                className={`${styles.iconButton} ${styles.inactive}`}
-                aria-disabled="true"
+                className={`${styles.iconButton} ${exportOpen ? styles.iconButtonActive : ''}`}
                 aria-label="Export or AR"
-                tabIndex={-1}
-                title="Export & AR (coming in Milestone 6)"
+                aria-haspopup="dialog"
+                aria-expanded={exportOpen}
+                title="Export, AR & Import"
+                data-export-button="true"
+                onClick={(e) => {
+                  e.currentTarget.focus();
+                  setExportOpen(true);
+                }}
               >
                 <IconExport />
               </button>

@@ -54,6 +54,8 @@ export type CameraProjection = 'perspective' | 'orthographic';
 export type SnapGridMm = 1 | 5 | 10;
 /** Which tool set the left rail shows while in Split mode. */
 export type RailContext = '2d' | '3d';
+/** Last known Print Check result, shown as a quiet dot on the top-bar button. */
+export type PrintStatus = 'unknown' | 'ok' | 'attention';
 
 /** Tools that act as clay/paint brushes (as opposed to selection / transform tools). */
 const BRUSH_TOOLS_3D: ReadonlySet<Tool3DId> = new Set<Tool3DId>([
@@ -148,6 +150,11 @@ export interface UIState {
   cameraProjection: CameraProjection;
   /** Keyboard Shortcuts overlay (`?`). */
   shortcutsOpen: boolean;
+  /** Print Check popover. */
+  printCheckOpen: boolean;
+  /** Export & Import sheet. */
+  exportOpen: boolean;
+  printStatus: PrintStatus;
 
   setViewMode: (mode: ViewMode) => void;
   setCompactFocus: (focus: '2d' | '3d') => void;
@@ -181,6 +188,9 @@ export interface UIState {
   setSettingsOpen: (open: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
   toggleShortcutsOpen: () => void;
+  setPrintCheckOpen: (open: boolean) => void;
+  setExportOpen: (open: boolean) => void;
+  setPrintStatus: (status: PrintStatus) => void;
   openContextPill: (nodeId: string, x: number, y: number) => void;
   closeContextPill: () => void;
   setRailContext: (context: RailContext) => void;
@@ -243,6 +253,9 @@ export const useUIStore = create<UIState>((set, get) => ({
   gizmoMode: 'move',
   cameraProjection: 'perspective',
   shortcutsOpen: false,
+  printCheckOpen: false,
+  exportOpen: false,
+  printStatus: 'unknown',
 
   setViewMode: (mode) =>
     set((state) => {
@@ -337,6 +350,9 @@ export const useUIStore = create<UIState>((set, get) => ({
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
   toggleShortcutsOpen: () => set((s) => ({ shortcutsOpen: !s.shortcutsOpen })),
+  setPrintCheckOpen: (open) => set({ printCheckOpen: open }),
+  setExportOpen: (open) => set({ exportOpen: open }),
+  setPrintStatus: (status) => set((s) => (s.printStatus === status ? s : { printStatus: status })),
   openContextPill: (nodeId, x, y) => set({ contextPill: { nodeId, x, y } }),
   closeContextPill: () => set((s) => (s.contextPill === null ? s : { contextPill: null })),
   setRailContext: (context) => set((s) => (s.railContext === context ? s : { railContext: context })),

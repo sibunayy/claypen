@@ -50,7 +50,8 @@ function sameRecords<T>(a: readonly T[], b: readonly T[]): boolean {
 
 /**
  * Document equality: same part / group records (by reference or value), same sculpt and paint
- * field REFERENCES (brick / stroke data is never deep-compared), and same scalars.
+ * field REFERENCES (brick / stroke data is never deep-compared), same print settings, and same
+ * scalars.
  */
 export function documentsEqual(a: ClayDocument, b: ClayDocument): boolean {
   return (
@@ -60,6 +61,7 @@ export function documentsEqual(a: ClayDocument, b: ClayDocument): boolean {
       a.version === b.version &&
       a.sculptField === b.sculptField &&
       a.paintField === b.paintField &&
+      (a.printSettings === b.printSettings || valueEqual(a.printSettings, b.printSettings)) &&
       sameRecords(a.parts, b.parts) &&
       sameRecords(a.groups, b.groups))
   );

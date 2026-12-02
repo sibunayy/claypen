@@ -3,6 +3,7 @@
 // pointers here and renders from the exposed state. Everything edits through documentStore
 // (live preview → one undo entry on release; `cancelLiveEdit` rolls a stroke back in O(1)).
 
+import { getMeshGeometryRegistry } from '../assets/assetStore';
 import { getPart } from '../core/document/document';
 import { documentToSceneParts } from '../core/document/toSceneParts';
 import { cleanupContour } from '../core/geometry/polygonCleanup';
@@ -163,7 +164,7 @@ export class InteractionEngine {
       for (let i = scene.length - 1; i >= 0; i--) {
         const part = scene[i];
         if (!part) continue;
-        const projected = projectPartTo2D(part, this.host.view());
+        const projected = projectPartTo2D(part, this.host.view(), getMeshGeometryRegistry());
         const body = hitTestProjectedBody(projected, u, v, pass);
         if (body >= 0) return { id: part.id, bodyIndex: body };
       }
@@ -182,7 +183,7 @@ export class InteractionEngine {
     if (!dp || !part || dp.locked) return [];
     const tool = this.host.tool();
     const view = this.host.view();
-    const projected = projectPartTo2D(part, view);
+    const projected = projectPartTo2D(part, view, getMeshGeometryRegistry());
     const zoom = this.host.camera().zoom;
     if (tool === 'select') return buildHandles(part, projected, view, 'select', zoom);
     if (tool === 'reshape') return buildHandles(part, projected, view, 'reshape', zoom);
@@ -301,7 +302,7 @@ export class InteractionEngine {
       handle = { ...handle, kind: 'vertex', index: inserted.index };
     }
 
-    const projected = projectPartTo2D(part, this.host.view());
+    const projected = projectPartTo2D(part, this.host.view(), getMeshGeometryRegistry());
     if (handle.kind === 'vertex') this.selectedVertex = handle.index;
     this.activeHandle = handle;
     this.it = {

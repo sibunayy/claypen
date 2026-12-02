@@ -1,6 +1,8 @@
 // Pure headless SDF types.
 // Zero imports from three, react, or DOM APIs.
 
+import type { MeshBVH } from './bvh';
+
 export type ShapeKind =
   | 'circle'
   | 'roundedBox'
@@ -14,7 +16,8 @@ export type ShapeKind =
   | 'freehand'
   | 'limb'
   | 'eyes'
-  | 'smile';
+  | 'smile'
+  | 'importedMesh';
 
 /** The 9 parametric 2D shape kinds (convertible to an editable reehand contour). */
 export type ParametricShapeKind =
@@ -101,6 +104,13 @@ export interface ShapeParams {
   smileThickness?: number;
   /** ibbon = raised clay (add), crease = carved groove (subtract). */
   smileMode?: SmileMode;
+
+  // --- 'importedMesh' ---
+  /** Content-hash id of the imported STL in the immutable asset registry. */
+  assetId?: string;
+  /** Local (centred, unscaled) AABB of the imported mesh in mm; lets bounds/projection work without the mesh. */
+  meshMin?: readonly [number, number, number];
+  meshMax?: readonly [number, number, number];
 }
 
 export interface ScenePart {
@@ -118,6 +128,12 @@ export interface ScenePart {
   readonly mirrorX?: boolean;
   /** Optional smooth base flatten at Y = flattenBaseY (mm). */
   readonly flattenBaseY?: number;
+  /**
+   * Resolved BVH of an `importedMesh` part. Attached by the asset registry right before meshing
+   * (in the worker); never structured-cloned and absent on the main thread, where the part falls
+   * back to its `meshMin..meshMax` box.
+   */
+  readonly bvh?: MeshBVH;
 }
 
 /**
