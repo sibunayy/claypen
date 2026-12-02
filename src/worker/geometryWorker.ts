@@ -1,5 +1,11 @@
-import { buildSceneChunksAsync } from '../core/mesher/chunkManager';
-import type { WorkerRequest, WorkerResponse } from './protocol';
+import {
+  buildDirtyChunksAsync,
+  buildSceneChunksAsync,
+  type SceneMeshResult,
+} from '../core/mesher/chunkManager';
+import { deserializePaintField } from '../core/sdf/paintField';
+import { deserializeSculptField } from '../core/sdf/sculptField';
+import type { BuildRequest, WorkerRequest, WorkerResponse } from './protocol';
 
 interface WorkerScopeLike {
   onmessage: ((ev: MessageEvent<WorkerRequest>) => void) | null;
@@ -15,6 +21,38 @@ const yieldToMacrotask = (): Promise<void> =>
     setTimeout(resolve, 0);
   });
 
+/** Runs a full or patch mesh for one request; `null` means it was pre-empted by a newer one. */
+async function runBuild(
+  msg: BuildRequest,
+): Promise<{ result: SceneMeshResult; touchedKeys?: readonly string[] } | null> {
+  const sculpt = msg.sculpt ? deserializeSculptField(msg.sculpt) : undefined;
+  const paint = msg.paint ? deserializePaintField(msg.paint) : undefined;
+  const aborted = (): boolean => msg.generation < latestGeneration;
+
+  if (msg.mode === 'patch' && msg.dirtyBounds) {
+    const patch = await buildDirtyChunksAsync(
+      msg.parts,
+      msg.voxelSize,
+      msg.dirtyBounds,
+      aborted,
+      yieldToMacrotask,
+      sculpt,
+      paint,
+    );
+    return patch ? { result: patch, touchedKeys: patch.touchedKeys } : null;
+  }
+
+  const full = await buildSceneChunksAsync(
+    msg.parts,
+    msg.voxelSize,
+    aborted,
+    yieldToMacrotask,
+    sculpt,
+    paint,
+  );
+  return full ? { result: full } : null;
+}
+
 ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
   const msg = ev.data;
   if (msg.type === 'warmup') {
@@ -29,17 +67,14 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
   latestGeneration = msg.generation;
 
   try {
-    const result = await buildSceneChunksAsync(
-      msg.parts,
-      msg.voxelSize,
-      () => msg.generation < latestGeneration,
-      yieldToMacrotask,
-    );
+    const built = await runBuild(msg);
 
-    if (!result || msg.generation < latestGeneration) {
+    if (!built || msg.generation < latestGeneration) {
       return;
     }
+    const { result, touchedKeys } = built;
 
+    // Transfer ONLY the freshly meshed chunks' buffers (a patch ships just its dirty chunks).
     const transfer: Transferable[] = [];
     for (let i = 0; i < result.chunks.length; i++) {
       const c = result.chunks[i];
@@ -54,6 +89,7 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       );
     }
 
+    const isPatch = touchedKeys !== undefined;
     ctx.postMessage(
       {
         type: 'chunks',
@@ -61,6 +97,8 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         generation: msg.generation,
         partIdTable: result.partIdTable,
         chunks: result.chunks,
+        mode: isPatch ? 'patch' : 'full',
+        ...(isPatch ? { touchedKeys } : {}),
       },
       transfer,
     );

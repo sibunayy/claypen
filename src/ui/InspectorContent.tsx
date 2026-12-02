@@ -1,9 +1,12 @@
 import { useRef } from 'react';
 import { selectSelectedPart, useDocumentStore } from '../store/documentStore';
-import { useUIStore } from '../store/uiStore';
+import { is3DContext, isBrushTool3D, useUIStore } from '../store/uiStore';
+import type { BrushToolId } from '../viewport3d/sculptInput';
 import { FinishSection } from './inspector/FinishSection';
 import { LayersPanel } from './inspector/LayersPanel';
 import { NothingSelected, PartInspector } from './inspector/PartInspector';
+import { PaintSection } from './inspector/PaintSection';
+import { SculptSection } from './inspector/SculptSection';
 import styles from './InspectorContent.module.css';
 
 /**
@@ -15,6 +18,10 @@ export function InspectorContent() {
   const inspectorTab = useUIStore((s) => s.inspectorTab);
   const setInspectorTab = useUIStore((s) => s.setInspectorTab);
   const part = useDocumentStore(selectSelectedPart);
+  // Brush controls lead while a 3D brush is the live tool; Select / 2D context shows the part.
+  const brushTool = useUIStore((s) =>
+    is3DContext(s) && isBrushTool3D(s.activeTool3D) ? (s.activeTool3D as BrushToolId) : null,
+  );
 
   const inspectorTabRef = useRef<HTMLButtonElement>(null);
   const layersTabRef = useRef<HTMLButtonElement>(null);
@@ -82,7 +89,15 @@ export function InspectorContent() {
       >
         {inspectorTab === 'inspector' ? (
           <div className={styles.inspectorSections}>
-            {part ? <PartInspector part={part} /> : <NothingSelected />}
+            {brushTool === 'paint' ? (
+              <PaintSection />
+            ) : brushTool ? (
+              <SculptSection tool={brushTool} />
+            ) : part ? (
+              <PartInspector part={part} />
+            ) : (
+              <NothingSelected />
+            )}
             <FinishSection />
           </div>
         ) : (

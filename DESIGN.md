@@ -258,7 +258,7 @@ That is why every glass surface must use the full recipe (fill + blur + inset + 
 
 **Themes.** `data-theme` on `<html>` is `system` | `light` | `dark`, persisted to `localStorage` as `claypen.theme`. Dark is the bare `:root` default; `system` resolves to light only under `prefers-color-scheme: light`. Both palettes are authored independently — different accent hue depth, different shadow spread, different thumb opacity — never an inversion.
 
-Persisted keys: `claypen.splitRatio`, `claypen.theme`, `claypen.reduceTransparency`. All reads are defensive (try/catch, finite checks, defaults to `0.5` / `system` / `false`) because Safari private mode throws.
+Persisted keys: `claypen.splitRatio`, `claypen.theme`, `claypen.reduceTransparency`, `claypen.pencilDrawsFingersNavigate`. All reads are defensive (try/catch, finite checks, defaults to `0.5` / `system` / `false` / `true`) because Safari private mode throws.
 
 ---
 
@@ -306,7 +306,7 @@ From `src/ui/Icons.tsx`, one shared `baseProps`:
 - A new tool needs: an export in `Icons.tsx`, an id in the `Tool2DId` / `Tool3DId` union, an entry in `TOOLS_2D` / `TOOLS_3D` in `ToolRail.tsx` with a plain-English label. Active state, tooltip, and aria come free.
 
 Shipped 2D tools (all live since Milestone 3): Select, Draw, Shapes, Limb, Eyes, Smile, Reshape. M3 also adds the Front / Side view icons, Cut Out, Mirror X, eye, lock, trash, duplicate, folder, chevrons, sliders, convert, and the nine shape icons for the Shape picker.
-Shipped 3D tools: Orbit, Pull Clay, Push Clay, Smooth, Grab, Groove, Paint, Transform.
+Shipped 3D tools (live since Milestone 4): Select, Pull Clay, Push Clay, Smooth, Grab, Groove, Paint. Transform stays visible but disabled (`--text-disabled`, `aria-disabled`, tooltip "Transform Gizmo arrives in Milestone 5") until M5. Select reuses the cursor icon; the 3D rail starts on Select so a first tap never changes the clay.
 
 ---
 
@@ -403,7 +403,8 @@ Shipped copy, as calibration:
 | Inspector empty | "Nothing selected" / "Select a shape to see its roundedness, thickness and colour" |
 | Layers empty | "Scene" / "No shapes yet" |
 | Transparency hint | "Use solid surfaces instead of blurred glass" |
-| Coming-soon titles | "Export & AR (coming in Milestone 6)", "Pull Clay (arrives in Milestone 4)" |
+| Coming-soon titles | "Export & AR (coming in Milestone 6)", "Transform Gizmo arrives in Milestone 5" |
+| Brush hints | "Drag over the clay to build it outward.", "Draw a crease for fur lines, seams or a smile.", "Colour stays on the clay when you change its shape." |
 | Toasts | "Undid Add Star", "Redid Move Clay Body", "Switch to Front view to sketch new shapes" |
 | Inspector empty | "Nothing selected" / "Tap a shape to see its Roundness, Thickness and colour" |
 
@@ -427,7 +428,7 @@ Note: the Inspector hint says "roundedness" while PRODUCT.md names the concept "
 3. Add `{ id, label, icon }` to `TOOLS_3D` in `ToolRail.tsx`. Label is plain English, two words maximum.
 4. Nothing else. The rail scrolls, hides its scrollbar, and caps at `calc(100% - var(--safe-top) - 124px)`, which holds all eight 48 px tools plus their gaps at typical iPad heights, with room for a couple more before scrolling starts. Do not redesign the rail to add a ninth tool.
 
-Brush *settings* (size, strength, falloff) have no home yet. Build them into the Inspector tab, not into the rail.
+Brush *settings* live in the Inspector tab, never in the rail — see [3D brushes and paint](#3d-brushes-and-paint-milestone-4).
 
 ### Add an Inspector control
 
@@ -464,6 +465,18 @@ The panel is 268 px wide with 16 px body padding, so content is 236 px. Use:
 The pane's centre empty-state caption is gone — the clay is the content, and the only text left is the corner view caption. Do not bring it back for a loading state; use the silhouette.
 
 
+### 3D brushes and paint (Milestone 4)
+
+**When a brush is live** (3D pane focused, or Split with the rail on 3D) the Inspector leads with that brush's section, then Finish. With Select, Transform or the 2D rail it shows the picked part as before. One Inspector, two sections, no duplicate trees on compact.
+
+- **`SculptSection`** (Pull, Push, Smooth, Grab, Groove): header = brush name + "Mirror X on/off", one plain-English hint, then `ClaySlider`s — **Size** 2–28 mm and **Strength** 10–100 % for the four clay brushes; **Width** 1.5–12 mm, **Depth** 0.8–8 mm and a **V Sharp / U Soft** segmented radiogroup for Groove — then a full-width **Mirror X** toggle (`actionBtn`, accent-soft when on). **Reset Sculpt** appears only when there is something to reset. Brush sliders never write history; strokes and resets do ("Undo Pull Clay", "Undo Clear Sculpt").
+- **`PaintSection`**: Size, **Softness** 0–100 %, Mirror X, ten curated swatches (`PAINT_PALETTE`: Terracotta, Warm Sand, Sage, Sky Clay, Ochre, Coral, Charcoal, Chalk, Plum, Mint) in the 5-column 44 px swatch grid, plus a custom-colour swatch. **Clear Paint** appears only when paint exists.
+- **`ColourPicker`** (HSB + Hex) is the one custom-colour control: a 44 px preview chip, a Hex field (validated on Enter or blur), and Hue / Saturation / Brightness `ClaySlider`s. The per-part `ColourSection` and the Paint brush both open it from their rainbow swatch, so a part colour and a paint colour are chosen the same way. Hue is remembered locally so dragging through grey never loses it.
+- **Hover ring** (`hoverRing.ts`): on Pencil hover or a trackpad, a white ring with a terracotta halo lies on the clay, flush with the surface normal and `0.25 mm` above it. Outer radius = brush size (Groove: half its width); the inner terracotta ring shows Strength (Paint: the solid core, i.e. `1 − Softness`). A quieter twin appears across X = 0 when Mirror X is on and the cursor is more than 1.5 mm off the axis. It hides on leave, camera drag and non-brush tools; it never starts a frame loop.
+- **Sculpt Quick Bar** (`SculptQuickBar`): the glass recipe in a pill, 44 px tall, bottom-left of the 3D pane, shown only while a brush is live. **Mirror X** (icon, label, On / Off chip) and **Quick Smooth** (flips the brush to Smooth and back, the Pencil double-tap companion). It sits 72 px clear of the rail in 3D-only mode, lifts above the compact bottom sheet, and drops its labels under 520 px. It is not in the clear-area measurement (it floats at the bottom; see gap 11).
+- **Split rail switch:** in Live Split View only, a stacked **2D | 3D** segmented pill tops the rail (38 px segments in a 3 px pill, the top-bar recipe). It chooses which tool set the rail offers and whether the 3D pane's brushes are live, so sculpting never requires leaving Split.
+- **Keys and settings:** `[` / `]` change brush size by 2 mm (3D tools only, never while typing) with a quiet toast, "Brush size 12 mm". Settings carries **Pencil draws, fingers navigate** as a normal switch row; it is the one preference behind both the 2D and 3D viewports. In 3D, once a Pencil has been seen, a finger on the clay orbits instead of sculpting.
+
 ### Add a layer row
 
 No row component ships. Build it from the system:
@@ -494,8 +507,11 @@ Honest list of what is placeholder, missing, or inconsistent today.
 - The Inspector is real: Shape picker, colour swatches, Melt / Roundness / Thickness, per-kind controls, Side profile, Precision, and the Layers list. Sliders use `--slider-*` through `ClaySlider` (44 px target, value pill = exact entry).
 - The 3D pane renders the live document (true per-part colours, four finishes, Cut Out ghost wireframe, long-press Context Pill).
 
+**Shipped in Milestone 4 (no longer gaps)**
+- Pull, Push, Smooth, Grab, Groove and Paint are live on the 3D canvas, with the brush Inspector sections, hover ring, Sculpt Quick Bar, HSB / Hex picker and the shared "Pencil draws, fingers navigate" setting above.
+
 **Placeholders (by design, arriving later)**
-1. **3D sculpt brushes are still chrome.** Pull / Push / Smooth / Grab / Groove / Paint arrive in Milestone 4.
+1. **The 3D Transform tool is disabled.** The move / rotate / scale gizmo arrives in Milestone 5.
 2. **Groups have no hierarchy UI yet.** The Context Pill can group a part, but the tree (nest, collapse, drag to reorder) lands in Milestone 5.
 3. **Star and other sharp-tipped shapes can mesh a little rough** at 0.7 mm voxels (Surface Nets on sub-voxel tips). It is most visible under Glossy Toy.
 4. **App icon is missing, not just placeholder.** `index.html` and `manifest.webmanifest` both reference `/apple-touch-icon.png`; the file is not in `public/`. Needs a real clay-lump icon before any install test.

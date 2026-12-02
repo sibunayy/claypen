@@ -29,6 +29,7 @@ import {
   type HistoryState,
 } from '../core/history/history';
 import type { ParametricShapeKind, SmileMode } from '../core/sdf/types';
+import { createStrokeSlice, type StrokeSlice } from './strokeActions';
 
 export type View2D = 'front' | 'side';
 
@@ -76,7 +77,7 @@ export interface AddPartOptions {
   select?: boolean;
 }
 
-export interface DocumentStoreState {
+export interface DocumentStoreState extends StrokeSlice {
   history: HistoryState;
   selectedPartId: string | null;
   activeView2d: View2D;
@@ -164,6 +165,7 @@ export const useDocumentStore = create<DocumentStoreState>((set, get) => {
   };
 
   return {
+    ...createStrokeSlice(set, get),
     history: createHistory(createStarterDocument()),
     selectedPartId: null,
     activeView2d: 'front',
@@ -346,6 +348,7 @@ export const useDocumentStore = create<DocumentStoreState>((set, get) => {
       set({
         history: resetHistory(s.history, next ?? createStarterDocument()),
         selectedPartId: null,
+        lastDirtyBounds: null,
       });
     },
   };

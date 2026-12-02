@@ -1,4 +1,7 @@
 import { computeGradient, evaluateDistance, evaluateScene } from '../sdf/evaluate';
+import type { PaintFieldData } from '../sdf/paintField';
+import { computeSculptBounds } from '../sdf/sculptField';
+import type { SculptFieldData } from '../sdf/sculptTypes';
 import type { ScenePart } from '../sdf/types';
 import { writeNormalAt } from './normals';
 
@@ -59,6 +62,26 @@ export interface MeshedChunk {
   readonly partIds: Uint32Array;
 }
 
+/** True when the chunk's sampled region overlaps anything the sculpt field can displace. */
+function chunkTouchesSculpt(
+  sculptField: SculptFieldData | undefined,
+  baseGx: number,
+  baseGy: number,
+  baseGz: number,
+  voxelSize: number,
+): boolean {
+  if (!sculptField) return false;
+  const box = computeSculptBounds(sculptField);
+  if (!box) return false;
+  const lo = -1 * voxelSize;
+  const hi = (GRID_CORNERS + 1) * voxelSize;
+  return (
+    box.min[0] <= baseGx * voxelSize + hi && box.max[0] >= baseGx * voxelSize + lo &&
+    box.min[1] <= baseGy * voxelSize + hi && box.max[1] >= baseGy * voxelSize + lo &&
+    box.min[2] <= baseGz * voxelSize + hi && box.max[2] >= baseGz * voxelSize + lo
+  );
+}
+
 function cornerIndex(sx: number, sy: number, sz: number): number {
   return sx + GRID_CORNERS * (sy + GRID_CORNERS * sz);
 }
@@ -78,6 +101,8 @@ export function meshSurfaceNetsChunk(
   cy: number,
   cz: number,
   voxelSize: number,
+  sculptField?: SculptFieldData,
+  paintField?: PaintFieldData,
 ): MeshedChunk | null {
   const baseGx = cx * CHUNK_SIZE;
   const baseGy = cy * CHUNK_SIZE;
@@ -85,16 +110,19 @@ export function meshSurfaceNetsChunk(
 
   // 0. Fast 3×3×3 coarse empty-chunk skip (27 samples vs 5,832)
   // Sub-cube half-diagonal is 4 * sqrt(3) * voxelSize ≈ 6.93 * voxelSize; use 8.0 for safety.
+  // The skip assumes a 1-Lipschitz field, which sculpt displacement is NOT, so chunks that touch
+  // the sculpt field's bounds skip this shortcut and are always sampled in full.
+  const sculpting = chunkTouchesSculpt(sculptField, baseGx, baseGy, baseGz, voxelSize);
   const skipThreshold = 8.0 * voxelSize;
-  let coarseAllPos = true;
-  let coarseAllNeg = true;
-  for (let czIdx = 0; czIdx <= 16; czIdx += 8) {
+  let coarseAllPos = !sculpting;
+  let coarseAllNeg = !sculpting;
+  for (let czIdx = 0; czIdx <= 16 && !sculpting; czIdx += 8) {
     const wz = (baseGz + czIdx) * voxelSize;
     for (let cyIdx = 0; cyIdx <= 16; cyIdx += 8) {
       const wy = (baseGy + cyIdx) * voxelSize;
       for (let cxIdx = 0; cxIdx <= 16; cxIdx += 8) {
         const wx = (baseGx + cxIdx) * voxelSize;
-        const d = evaluateDistance(parts, wx, wy, wz);
+        const d = evaluateDistance(parts, wx, wy, wz, sculptField);
         if (d <= skipThreshold) coarseAllPos = false;
         if (d >= -skipThreshold) coarseAllNeg = false;
         if (!coarseAllPos && !coarseAllNeg) break;
@@ -117,7 +145,7 @@ export function meshSurfaceNetsChunk(
       const rowOffset = GRID_CORNERS * (sy + GRID_CORNERS * sz);
       for (let sx = 0; sx < GRID_CORNERS; sx++) {
         const wx = (baseGx + sx) * voxelSize;
-        const d = evaluateDistance(parts, wx, wy, wz);
+        const d = evaluateDistance(parts, wx, wy, wz, sculptField);
         _scalars[rowOffset + sx] = d;
         if (d < 0) hasNeg = true;
         else hasPos = true;
@@ -230,9 +258,9 @@ export function meshSurfaceNetsChunk(
 
         // 2 Newton projection steps onto the zero isosurface: p -= f(p) * normalize(∇f(p))
         for (let step = 0; step < 2; step++) {
-          const f = evaluateDistance(parts, wx, wy, wz);
+          const f = evaluateDistance(parts, wx, wy, wz, sculptField);
           if (!Number.isFinite(f)) break;
-          computeGradient(parts, wx, wy, wz, _grad);
+          computeGradient(parts, wx, wy, wz, _grad, undefined, sculptField);
           const gLen = Math.hypot(_grad[0], _grad[1], _grad[2]);
           if (gLen > 1e-4 && Number.isFinite(gLen)) {
             const invG = 1 / gLen;
@@ -262,9 +290,9 @@ export function meshSurfaceNetsChunk(
         posBuf[v3 + 1] = wy;
         posBuf[v3 + 2] = wz;
 
-        writeNormalAt(parts, wx, wy, wz, normBuf, v3);
+        writeNormalAt(parts, wx, wy, wz, normBuf, v3, sculptField);
 
-        const evalRes = evaluateScene(parts, wx, wy, wz);
+        const evalRes = evaluateScene(parts, wx, wy, wz, sculptField, paintField);
         colBuf[v3] = Number.isFinite(evalRes.r) ? evalRes.r : 0.78;
         colBuf[v3 + 1] = Number.isFinite(evalRes.g) ? evalRes.g : 0.4;
         colBuf[v3 + 2] = Number.isFinite(evalRes.b) ? evalRes.b : 0.22;

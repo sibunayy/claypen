@@ -4,7 +4,10 @@
 import { rotationMatrixOf, type Vec3 } from '../geometry/transforms';
 import { limbPointRadii, limbRadii } from './limb';
 import { resolveEyeGeometry } from './eyes';
+import type { AABB } from './aabb';
 import { MAX_TAPER, resolveSideProfile } from './primitives';
+import { computeSculptBounds } from './sculptField';
+import type { SculptFieldData } from './sculptTypes';
 import { sampleSmileArc, smileRadius } from './smile';
 import type { ScenePart } from './types';
 
@@ -167,9 +170,13 @@ export function computePartBounds(part: ScenePart, padMm: number = 0): WorldBoun
  */
 export function computeSceneBounds(
   parts: readonly ScenePart[],
-  extraPadMm: number = 0,
+  extraPadOrSculpt: number | SculptFieldData = 0,
   includeSubtractive: boolean = false,
+  sculptFieldArg?: SculptFieldData,
 ): WorldBounds {
+  // `computeSceneBounds(parts, sculptField)` is accepted as shorthand for zero padding.
+  const extraPadMm = typeof extraPadOrSculpt === 'number' ? extraPadOrSculpt : 0;
+  const sculptField = typeof extraPadOrSculpt === 'number' ? sculptFieldArg : extraPadOrSculpt;
   let minX = Infinity;
   let minY = Infinity;
   let minZ = Infinity;
@@ -194,6 +201,22 @@ export function computeSceneBounds(
     if (b.maxZ > maxZ) maxZ = b.maxZ;
   }
 
+  // Clay pulled outward by the sculpt field must never be clipped by the part-only bounds.
+  const sculptBox = sculptField ? computeSculptBounds(sculptField) : null;
+  if (sculptBox && Number.isFinite(minX)) {
+    minX = Math.min(minX, sculptBox.min[0] - extraPadMm);
+    minY = Math.min(minY, sculptBox.min[1] - extraPadMm);
+    minZ = Math.min(minZ, sculptBox.min[2] - extraPadMm);
+    maxX = Math.max(maxX, sculptBox.max[0] + extraPadMm);
+    maxY = Math.max(maxY, sculptBox.max[1] + extraPadMm);
+    maxZ = Math.max(maxZ, sculptBox.max[2] + extraPadMm);
+  }
+
   if (!Number.isFinite(minX)) return { ...EMPTY_BOUNDS };
   return { minX, minY, minZ, maxX, maxY, maxZ };
+}
+
+/** World AABB (min/max vectors) form of `WorldBounds`. */
+export function worldBoundsToAABB(b: WorldBounds): AABB {
+  return { min: [b.minX, b.minY, b.minZ], max: [b.maxX, b.maxY, b.maxZ] };
 }

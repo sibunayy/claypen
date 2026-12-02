@@ -3,8 +3,11 @@
 // reference (structural sharing). Zero imports from three, react, or DOM APIs.
 
 import { sampleShapeContour } from '../sdf/contour';
+import { EMPTY_PAINT_FIELD, type PaintFieldData } from '../sdf/paintField';
+import { EMPTY_SCULPT_FIELD, type SculptFieldData } from '../sdf/sculptTypes';
 import { DEFAULT_SCENE, type ParametricShapeKind, type ScenePart, type SmileMode } from '../sdf/types';
 import { SHAPE_LABELS } from './factories';
+import { changedFields } from './valueEqual';
 import {
   DOCUMENT_VERSION,
   type ClayDocument,
@@ -43,7 +46,15 @@ export function isParametricKind(kind: string): kind is ParametricShapeKind {
 // ---------------------------------------------------------------------------
 
 export function createEmptyDocument(title: string = 'Untitled Toy', finish: FinishId = 'matte'): ClayDocument {
-  return { version: DOCUMENT_VERSION, title, finish, parts: [], groups: [] };
+  return {
+    version: DOCUMENT_VERSION,
+    title,
+    finish,
+    parts: [],
+    groups: [],
+    sculptField: EMPTY_SCULPT_FIELD,
+    paintField: EMPTY_PAINT_FIELD,
+  };
 }
 
 const STARTER_NAMES: Readonly<Record<string, string>> = {
@@ -85,8 +96,13 @@ export function createStarterDocument(): ClayDocument {
     finish: 'matte',
     parts: DEFAULT_SCENE.map((s) => documentPartFromScene(s)),
     groups: [],
+    sculptField: EMPTY_SCULPT_FIELD,
+    paintField: EMPTY_PAINT_FIELD,
   };
 }
+
+/** Alias kept for the milestone spec's naming. */
+export const createDefaultDocument = createStarterDocument;
 
 // ---------------------------------------------------------------------------
 // Queries
@@ -146,24 +162,21 @@ export function addPart(doc: ClayDocument, part: DocumentPart, index?: number): 
   return { ...doc, parts };
 }
 
-function patchChangesPart(part: DocumentPart, patch: PartPatch): boolean {
-  for (const key of Object.keys(patch) as Array<keyof PartPatch>) {
-    if (patch[key] !== part[key]) return true;
-  }
-  return false;
-}
-
 /**
  * Replaces ONE part with `{ ...part, ...patch }`. Nested objects not in the patch (params,
- * transform, …) and all sibling parts keep their identity. No-op patches return `doc` itself.
+ * transform, …) and all sibling parts keep their identity. Patch fields that are VALUE-equal to
+ * the current ones (e.g. a drag handler that rebuilt an identical transform) are ignored, and a
+ * fully no-op patch returns `doc` itself so a no-op drag can never create an undo entry.
  */
 export function updatePart(doc: ClayDocument, id: string, patch: PartPatch): ClayDocument {
   const index = getPartIndex(doc, id);
   if (index < 0) return doc;
   const part = doc.parts[index];
-  if (!part || !patchChangesPart(part, patch)) return doc;
+  if (!part) return doc;
+  const changed = changedFields<DocumentPart>(part, patch);
+  if (!changed) return doc;
   const parts = doc.parts.slice();
-  parts[index] = { ...part, ...patch };
+  parts[index] = { ...part, ...changed };
   return { ...doc, parts };
 }
 
@@ -266,6 +279,16 @@ export function setTitle(doc: ClayDocument, title: string): ClayDocument {
   return doc.title === title ? doc : { ...doc, title };
 }
 
+/** Swaps the sculpt field (parts / groups / paint stay shared by reference). */
+export function setSculptField(doc: ClayDocument, sculptField: SculptFieldData): ClayDocument {
+  return doc.sculptField === sculptField ? doc : { ...doc, sculptField };
+}
+
+/** Swaps the paint field (parts / groups / sculpt stay shared by reference). */
+export function setPaintField(doc: ClayDocument, paintField: PaintFieldData): ClayDocument {
+  return doc.paintField === paintField ? doc : { ...doc, paintField };
+}
+
 export function addGroup(doc: ClayDocument, group: PartGroup): ClayDocument {
   if (doc.groups.some((g) => g.id === group.id)) return doc;
   return { ...doc, groups: doc.groups.concat(group) };
@@ -292,10 +315,10 @@ export function updateGroup(
   const index = doc.groups.findIndex((g) => g.id === id);
   const group = doc.groups[index];
   if (index < 0 || !group) return doc;
-  const changed = (Object.keys(patch) as Array<keyof typeof patch>).some((k) => patch[k] !== group[k]);
+  const changed = changedFields<PartGroup>(group, patch);
   if (!changed) return doc;
   const groups = doc.groups.slice();
-  groups[index] = { ...group, ...patch };
+  groups[index] = { ...group, ...changed };
   return { ...doc, groups };
 }
 

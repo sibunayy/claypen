@@ -18,6 +18,8 @@ interface Action {
   label: string;
   icon: ReactNode;
   pressed?: boolean;
+  /** Locked parts can't be re-shaped: Cut Out and Mirror are unavailable (same rule as the Inspector). */
+  disabled?: boolean;
   run: () => void;
 }
 
@@ -103,9 +105,17 @@ export function ContextPill() {
       label: 'Cut Out',
       icon: <IconCutOut />,
       pressed: compiledOperation(part) === 'subtract',
+      disabled: part.locked,
       run: act(() => store.toggleCutOut(id)),
     },
-    { id: 'mirror', label: 'Mirror', icon: <IconMirrorX />, pressed: part.mirrorX, run: act(() => store.toggleMirror(id)) },
+    {
+      id: 'mirror',
+      label: 'Mirror',
+      icon: <IconMirrorX />,
+      pressed: part.mirrorX,
+      disabled: part.locked,
+      run: act(() => store.toggleMirror(id)),
+    },
     { id: 'hide', label: 'Hide', icon: <IconEyeOff />, run: act(() => store.toggleVisible(id)) },
     { id: 'delete', label: 'Delete', icon: <IconTrash />, run: act(() => store.deleteSelectedPart()) },
   ];
@@ -129,6 +139,8 @@ export function ContextPill() {
           type="button"
           className={`${styles.action} ${a.pressed ? styles.actionOn : ''} ${a.id === 'cutout' && a.pressed ? styles.actionCut : ''}`}
           aria-pressed={a.pressed}
+          disabled={a.disabled}
+          title={a.disabled ? 'Unlock in Layers to change this' : undefined}
           onClick={a.run}
         >
           {a.icon}

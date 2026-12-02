@@ -1,16 +1,16 @@
-import { useEffect, useRef } from 'react';
+import { useState } from 'react';
 import type { DocumentPart } from '../../core/document/types';
 import { useDocumentStore } from '../../store/documentStore';
-import { CLAY_SWATCHES, colourPatch, hexToRgb, rgbEqual, rgbToHex, type Rgb } from './partPatches';
+import { ColourPicker } from './ColourPicker';
+import { CLAY_SWATCHES, colourPatch, rgbEqual, rgbToHex, type Rgb } from './partPatches';
 import styles from './Inspector.module.css';
 import { useEdit } from './useEdit';
 
-/** Curated clay swatches + a native colour input for any custom hex. */
+/** Curated clay swatches + the shared HSB / Hex custom picker. */
 export function ColourSection({ part, disabled }: { part: DocumentPart; disabled: boolean }) {
   const edit = useEdit(part.id);
   const setToolOption = useDocumentStore((s) => s.setToolOption);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const dirty = useRef(false);
+  const [customOpen, setCustomOpen] = useState(false);
   const name = part.name;
 
   const matched = CLAY_SWATCHES.find((s) => rgbEqual(s.rgb, part.colour));
@@ -20,21 +20,6 @@ export function ColourSection({ part, disabled }: { part: DocumentPart; disabled
     edit.commit(`Colour ${name}`);
     setToolOption('activeColour', rgb);
   };
-
-  // The native `change` event fires when the system colour picker closes.
-  useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    const onChange = (): void => {
-      if (!dirty.current) return;
-      dirty.current = false;
-      edit.commit(`Colour ${name}`);
-      const rgb = hexToRgb(el.value);
-      if (rgb) setToolOption('activeColour', rgb);
-    };
-    el.addEventListener('change', onChange);
-    return () => el.removeEventListener('change', onChange);
-  }, [edit, name, setToolOption]);
 
   return (
     <div className={styles.section}>
@@ -67,29 +52,32 @@ export function ColourSection({ part, disabled }: { part: DocumentPart; disabled
             </button>
           );
         })}
-        <label
-          className={`${styles.swatchBtn} ${!matched ? styles.swatchBtnActive : ''}`}
+        <button
+          type="button"
+          aria-label="Custom colour"
+          aria-expanded={customOpen}
           title="Custom colour"
+          disabled={disabled}
+          className={`${styles.swatchBtn} ${!matched || customOpen ? styles.swatchBtnActive : ''}`}
+          onClick={() => setCustomOpen((o) => !o)}
         >
           <span className={styles.customDot} aria-hidden="true">
             <span className={styles.customCore} style={{ backgroundColor: rgbToHex(part.colour) }} />
           </span>
-          <input
-            ref={inputRef}
-            type="color"
-            className={styles.colourInput}
-            aria-label="Custom colour"
-            disabled={disabled}
-            value={rgbToHex(part.colour)}
-            onChange={(e) => {
-              const rgb = hexToRgb(e.target.value);
-              if (!rgb) return;
-              dirty.current = true;
-              edit.live(colourPatch(rgb));
-            }}
-          />
-        </label>
+        </button>
       </div>
+      {customOpen && (
+        <ColourPicker
+          label="Part colour"
+          rgb={part.colour}
+          disabled={disabled}
+          onLive={(rgb) => edit.live(colourPatch(rgb))}
+          onCommit={() => {
+            edit.commit(`Colour ${name}`);
+            setToolOption('activeColour', part.colour);
+          }}
+        />
+      )}
     </div>
   );
 }

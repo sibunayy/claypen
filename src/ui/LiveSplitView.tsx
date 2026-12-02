@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { useDocumentStore } from '../store/documentStore';
 import { initDocumentSync } from '../store/documentSync';
-import { useUIStore } from '../store/uiStore';
+import { is3DContext, useUIStore } from '../store/uiStore';
 import {
   applyMagneticDetent,
   clampSplitRatio,
@@ -136,6 +136,17 @@ export function LiveSplitView() {
         const ui = useUIStore.getState();
         if (ui.contextPill) ui.closeContextPill();
         else useDocumentStore.getState().selectPart(null);
+        return;
+      }
+
+      // [ / ] shrink / grow the sculpt or paint brush (only while 3D tools are the live ones).
+      if (e.key === '[' || e.key === ']') {
+        const ui = useUIStore.getState();
+        if (!is3DContext(ui)) return;
+        e.preventDefault();
+        ui.adjustBrushRadius(e.key === ']' ? 2 : -2);
+        const mm = useUIStore.getState().brushRadius;
+        useDocumentStore.getState().showToast(`Brush size ${Number.isInteger(mm) ? mm : mm.toFixed(1)} mm`);
         return;
       }
 

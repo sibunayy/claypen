@@ -1,4 +1,5 @@
 import { computeGradient } from '../sdf/evaluate';
+import type { SculptFieldData } from '../sdf/sculptTypes';
 import type { ScenePart } from '../sdf/types';
 
 const _grad: [number, number, number] = [0, 0, 0];
@@ -14,8 +15,9 @@ export function writeNormalAt(
   wz: number,
   outNormals: Float32Array,
   offset: number,
+  sculptField?: SculptFieldData,
 ): void {
-  computeGradient(parts, wx, wy, wz, _grad);
+  computeGradient(parts, wx, wy, wz, _grad, undefined, sculptField);
   const gx = _grad[0];
   const gy = _grad[1];
   const gz = _grad[2];

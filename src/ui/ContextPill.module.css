@@ -33,9 +33,14 @@
 }
 
 @media (hover: hover) {
-  .action:hover {
+  .action:not(:disabled):hover {
     background: var(--surface-control-hover);
   }
+}
+
+.action:disabled {
+  color: var(--text-disabled);
+  cursor: default;
 }
 
 .actionOn {

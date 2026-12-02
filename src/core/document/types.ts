@@ -1,5 +1,7 @@
 // Immutable document schema. Zero imports from three, react, or DOM APIs.
 
+import type { PaintFieldData } from '../sdf/paintField';
+import type { SculptFieldData } from '../sdf/sculptTypes';
 import type { PartTransform, ScenePart, ShapeKind, ShapeParams } from '../sdf/types';
 
 export type FinishId = 'matte' | 'glossy' | 'pastel' | 'ceramic';
@@ -40,6 +42,10 @@ export interface ClayDocument {
   readonly finish: FinishId;
   readonly parts: readonly DocumentPart[];
   readonly groups: readonly PartGroup[];
+  /** Sparse volumetric sculpt displacement + groove carves (copy-on-write, shared across undo). */
+  readonly sculptField: SculptFieldData;
+  /** Non-destructive volumetric colour strokes, sampled at meshing time. */
+  readonly paintField: PaintFieldData;
 }
 
 /** Fields of a part that edits may change (never `id`). */

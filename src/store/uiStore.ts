@@ -9,9 +9,11 @@ import {
   type ViewMode,
 } from './splitMath';
 import {
+  loadPencilDrawsFingersNavigate,
   loadReduceTransparencyOverride,
   loadSplitRatio,
   loadTheme,
+  savePencilDrawsFingersNavigate,
   saveReduceTransparency,
   saveSplitRatio,
   saveTheme,
@@ -29,8 +31,46 @@ export function getSystemReducedTransparency(): boolean {
 }
 
 export type Tool2DId = 'select' | 'draw' | 'shape' | 'limb' | 'eyes' | 'smile' | 'reshape';
-export type Tool3DId = 'orbit' | 'pull' | 'push' | 'smooth' | 'grab' | 'groove' | 'paint' | 'transform';
+export type Tool3DId =
+  | 'pull'
+  | 'push'
+  | 'smooth'
+  | 'grab'
+  | 'groove'
+  | 'paint'
+  | 'select'
+  | 'move'
+  | 'rotate'
+  | 'scale';
 export type ClayFinishId = 'matte' | 'glossy' | 'pastel' | 'ceramic';
+export type GrooveProfileId = 'v' | 'u';
+/** Which tool set the left rail shows while in Split mode. */
+export type RailContext = '2d' | '3d';
+
+/** Tools that act as clay/paint brushes (as opposed to selection / transform tools). */
+const BRUSH_TOOLS_3D: ReadonlySet<Tool3DId> = new Set<Tool3DId>([
+  'pull',
+  'push',
+  'smooth',
+  'grab',
+  'groove',
+  'paint',
+]);
+
+export function isBrushTool3D(tool: Tool3DId): boolean {
+  return BRUSH_TOOLS_3D.has(tool);
+}
+
+export const BRUSH_RADIUS_RANGE = { min: 2, max: 28 } as const;
+export const BRUSH_STRENGTH_RANGE = { min: 0.1, max: 1.0 } as const;
+export const BRUSH_SOFTNESS_RANGE = { min: 0, max: 1.0 } as const;
+export const GROOVE_WIDTH_RANGE = { min: 1.5, max: 12 } as const;
+export const GROOVE_DEPTH_RANGE = { min: 0.8, max: 8 } as const;
+
+function clampRange(value: number, range: { readonly min: number; readonly max: number }): number {
+  if (!Number.isFinite(value)) return range.min;
+  return Math.min(range.max, Math.max(range.min, value));
+}
 
 /** Floating part-actions pill (long-press in 2D or 3D). Client coordinates in CSS px. */
 export interface ContextPillState {
@@ -50,7 +90,21 @@ export interface UIState {
   inspectorTab: InspectorTab;
   projectTitle: string;
   activeTool2d: Tool2DId;
-  activeTool3d: Tool3DId;
+  activeTool3D: Tool3DId;
+  /** Tool active before the last switch (Pencil double-tap toggles back to it). */
+  previousTool3D: Tool3DId;
+  /** Brush radius in mm (2..28). */
+  brushRadius: number;
+  /** Brush strength (0.1..1.0). */
+  brushStrength: number;
+  /** Paint softness (0 crisp .. 1 fully feathered). */
+  brushSoftness: number;
+  grooveWidth: number;
+  grooveDepth: number;
+  grooveProfile: GrooveProfileId;
+  sculptMirrorX: boolean;
+  /** Paint brush colour as `#RRGGBB`. */
+  paintColour: string;
   clayFinish: ClayFinishId;
   pickedPartId: string | null;
   theme: ThemePreference;
@@ -59,6 +113,10 @@ export interface UIState {
   reduceTransparency: boolean;
   settingsOpen: boolean;
   contextPill: ContextPillState | null;
+  /** Split mode only: whether the rail offers 2D sketch tools or 3D sculpt/paint tools. */
+  railContext: RailContext;
+  /** Shared by 2D and 3D: with Apple Pencil in use, fingers orbit / pan instead of drawing. */
+  pencilDrawsFingersNavigate: boolean;
 
   setViewMode: (mode: ViewMode) => void;
   setCompactFocus: (focus: '2d' | '3d') => void;
@@ -71,7 +129,19 @@ export interface UIState {
   setInspectorTab: (tab: InspectorTab) => void;
   setProjectTitle: (title: string) => void;
   setActiveTool2d: (tool: Tool2DId) => void;
-  setActiveTool3d: (tool: Tool3DId) => void;
+  setActiveTool3D: (tool: Tool3DId) => void;
+  /** Pencil double-tap / thumb pill: current brush <-> Smooth (no-op for non-brush tools). */
+  toggleSecondaryTool3D: () => void;
+  setBrushRadius: (radius: number) => void;
+  /** Adds `delta` mm to the brush radius, clamped to 2..28 (`[` / `]` shortcuts). */
+  adjustBrushRadius: (delta: number) => void;
+  setBrushStrength: (strength: number) => void;
+  setBrushSoftness: (softness: number) => void;
+  setGrooveWidth: (width: number) => void;
+  setGrooveDepth: (depth: number) => void;
+  setGrooveProfile: (profile: GrooveProfileId) => void;
+  setSculptMirrorX: (mirror: boolean) => void;
+  setPaintColour: (hex: string) => void;
   setClayFinish: (finish: ClayFinishId) => void;
   setPickedPartId: (id: string | null) => void;
   setTheme: (theme: ThemePreference) => void;
@@ -80,6 +150,18 @@ export interface UIState {
   setSettingsOpen: (open: boolean) => void;
   openContextPill: (partId: string, x: number, y: number) => void;
   closeContextPill: () => void;
+  setRailContext: (context: RailContext) => void;
+  setPencilDrawsFingersNavigate: (on: boolean) => void;
+}
+
+/**
+ * True when 3D tools are the live ones: the 3D pane alone (or focused in compact), or Split mode
+ * with the rail switched to 3D. Never true while only the 2D pane is showing.
+ */
+export function is3DContext(s: Pick<UIState, 'viewMode' | 'compact' | 'compactFocus' | 'railContext'>): boolean {
+  if (s.compact) return s.compactFocus === '3d';
+  if (s.viewMode === '3d') return true;
+  return s.viewMode === 'split' && s.railContext === '3d';
 }
 
 const initialOverride = loadReduceTransparencyOverride();
@@ -96,7 +178,17 @@ export const useUIStore = create<UIState>((set, get) => ({
   inspectorTab: 'inspector',
   projectTitle: 'Untitled Toy',
   activeTool2d: 'draw',
-  activeTool3d: 'pull',
+  // Starts on Select so the first tap on the clay picks a part; brushes are an explicit choice.
+  activeTool3D: 'select',
+  previousTool3D: 'pull',
+  brushRadius: 10,
+  brushStrength: 0.55,
+  brushSoftness: 0.65,
+  grooveWidth: 3.5,
+  grooveDepth: 2.5,
+  grooveProfile: 'v',
+  sculptMirrorX: true,
+  paintColour: '#3D6B82',
   clayFinish: 'matte',
   pickedPartId: null,
   theme: loadTheme(),
@@ -105,6 +197,8 @@ export const useUIStore = create<UIState>((set, get) => ({
   reduceTransparency: initialOverride ?? initialSystemRT,
   settingsOpen: false,
   contextPill: null,
+  railContext: '2d',
+  pencilDrawsFingersNavigate: loadPencilDrawsFingersNavigate(),
 
   setViewMode: (mode) =>
     set((state) => {
@@ -153,7 +247,29 @@ export const useUIStore = create<UIState>((set, get) => ({
   },
 
   setActiveTool2d: (tool) => set({ activeTool2d: tool }),
-  setActiveTool3d: (tool) => set({ activeTool3d: tool }),
+  setActiveTool3D: (tool) =>
+    set((s) => (s.activeTool3D === tool ? s : { activeTool3D: tool, previousTool3D: s.activeTool3D })),
+
+  toggleSecondaryTool3D: () =>
+    set((s) => {
+      if (!isBrushTool3D(s.activeTool3D)) return s;
+      if (s.activeTool3D === 'smooth') {
+        const back = s.previousTool3D === 'smooth' || !isBrushTool3D(s.previousTool3D) ? 'pull' : s.previousTool3D;
+        return { activeTool3D: back, previousTool3D: 'smooth' };
+      }
+      return { activeTool3D: 'smooth', previousTool3D: s.activeTool3D };
+    }),
+
+  setBrushRadius: (radius) => set({ brushRadius: clampRange(radius, BRUSH_RADIUS_RANGE) }),
+  adjustBrushRadius: (delta) =>
+    set((s) => ({ brushRadius: clampRange(s.brushRadius + delta, BRUSH_RADIUS_RANGE) })),
+  setBrushStrength: (strength) => set({ brushStrength: clampRange(strength, BRUSH_STRENGTH_RANGE) }),
+  setBrushSoftness: (softness) => set({ brushSoftness: clampRange(softness, BRUSH_SOFTNESS_RANGE) }),
+  setGrooveWidth: (width) => set({ grooveWidth: clampRange(width, GROOVE_WIDTH_RANGE) }),
+  setGrooveDepth: (depth) => set({ grooveDepth: clampRange(depth, GROOVE_DEPTH_RANGE) }),
+  setGrooveProfile: (profile) => set({ grooveProfile: profile }),
+  setSculptMirrorX: (mirror) => set({ sculptMirrorX: mirror }),
+  setPaintColour: (hex) => set((s) => (/^#[0-9a-fA-F]{6}$/.test(hex) ? { paintColour: hex.toUpperCase() } : s)),
   setClayFinish: (finish) => set({ clayFinish: finish }),
   setPickedPartId: (id) => set({ pickedPartId: id }),
 
@@ -177,4 +293,9 @@ export const useUIStore = create<UIState>((set, get) => ({
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   openContextPill: (partId, x, y) => set({ contextPill: { partId, x, y } }),
   closeContextPill: () => set((s) => (s.contextPill === null ? s : { contextPill: null })),
+  setRailContext: (context) => set((s) => (s.railContext === context ? s : { railContext: context })),
+  setPencilDrawsFingersNavigate: (on) => {
+    savePencilDrawsFingersNavigate(on);
+    set({ pencilDrawsFingersNavigate: on });
+  },
 }));

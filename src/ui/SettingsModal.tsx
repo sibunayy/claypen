@@ -11,10 +11,12 @@ export function SettingsModal() {
   const settingsOpen = useUIStore((s) => s.settingsOpen);
   const theme = useUIStore((s) => s.theme);
   const reduceTransparency = useUIStore((s) => s.reduceTransparency);
+  const pencilNavigate = useUIStore((s) => s.pencilDrawsFingersNavigate);
 
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
   const setTheme = useUIStore((s) => s.setTheme);
   const setReduceTransparency = useUIStore((s) => s.setReduceTransparency);
+  const setPencilNavigate = useUIStore((s) => s.setPencilDrawsFingersNavigate);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -134,6 +136,27 @@ export function SettingsModal() {
             aria-labelledby="reduce-transparency-label"
             className={`${styles.switch} ${reduceTransparency ? styles.switchOn : ''}`}
             onClick={() => setReduceTransparency(!reduceTransparency)}
+          >
+            <span className={styles.switchThumb} />
+          </button>
+        </div>
+
+        <div className={styles.row}>
+          <div className={styles.rowText}>
+            <span className={styles.label} id="pencil-navigate-label">
+              Pencil draws, fingers navigate
+            </span>
+            <span className={styles.hint}>
+              With Apple Pencil in use, fingers orbit and pan instead of drawing or sculpting
+            </span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={pencilNavigate}
+            aria-labelledby="pencil-navigate-label"
+            className={`${styles.switch} ${pencilNavigate ? styles.switchOn : ''}`}
+            onClick={() => setPencilNavigate(!pencilNavigate)}
           >
             <span className={styles.switchThumb} />
           </button>

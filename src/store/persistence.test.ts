@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  loadPencilDrawsFingersNavigate,
   loadReduceTransparency,
   loadSplitRatio,
   loadTheme,
+  savePencilDrawsFingersNavigate,
   saveReduceTransparency,
   saveSplitRatio,
   saveTheme,
@@ -48,5 +50,14 @@ describe('persistence', () => {
 
     expect(loadTheme(storage)).toBe('light');
     expect(loadReduceTransparency(storage)).toBe(true);
+  });
+
+  it('persists the shared Pencil-draws-fingers-navigate preference (default on)', () => {
+    const storage = createMemoryStorage();
+    expect(loadPencilDrawsFingersNavigate(storage)).toBe(true);
+    savePencilDrawsFingersNavigate(false, storage);
+    expect(loadPencilDrawsFingersNavigate(storage)).toBe(false);
+    savePencilDrawsFingersNavigate(true, storage);
+    expect(loadPencilDrawsFingersNavigate(storage)).toBe(true);
   });
 });

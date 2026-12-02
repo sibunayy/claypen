@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { createStarterDocument, updatePart } from '../document/document';
+import {
+  createGroup,
+  createStarterDocument,
+  setSculptField,
+  updateGroup,
+  updatePart,
+} from '../document/document';
 import type { ClayDocument, DocumentPart } from '../document/types';
+import { applyPullStamp } from '../sdf/sculptField';
 import {
   beginPreview,
   cancelPreview,
@@ -9,6 +16,7 @@ import {
   commitPreview,
   createHistory,
   DEFAULT_MAX_HISTORY,
+  documentsEqual,
   isPreviewing,
   peekRedoLabel,
   peekUndoLabel,
@@ -71,6 +79,64 @@ describe('structural sharing', () => {
     const lobeRefs = new Set(h.past.map((e) => e.doc.parts[1]));
     expect(lobeRefs.size).toBe(25);
     expect(new Set(h.past.map((e) => e.doc.parts[0])).size).toBe(1);
+  });
+});
+
+describe('no-op drags never create undo entries (M3 reviewer fix)', () => {
+  it('begin → value-identical updatePart → commit adds ZERO undo entries', () => {
+    const start = createHistory(createStarterDocument());
+    const lobes = start.present.parts[1] as DocumentPart;
+
+    let h = beginPreview(start);
+    // A drag handler that rebuilt an identical transform / params (new objects, same values).
+    const same = updatePart(h.present, lobes.id, {
+      transform: {
+        position: [...lobes.transform.position],
+        rotation: [...lobes.transform.rotation],
+        scale: [...lobes.transform.scale],
+      },
+      params: { ...lobes.params },
+      colour: [...lobes.colour],
+    });
+    expect(same).toBe(h.present); // value-equal patch returns the exact same document
+    h = updatePreview(h, same);
+    h = commitPreview(h, 'Move Side Lobes');
+
+    expect(h.past.length).toBe(0);
+    expect(canUndo(h)).toBe(false);
+    expect(h.present).toBe(start.present);
+    expect(h.previewBase).toBeNull();
+  });
+
+  it('a drag that returns to its start values also commits nothing', () => {
+    const start = createHistory(createStarterDocument());
+    let h = beginPreview(start);
+    h = updatePreview(h, nudge(h.present, 'parcel-lobes', 4));
+    h = updatePreview(h, updatePart(h.present, 'parcel-lobes', start.present.parts[1] as DocumentPart));
+    h = commitPreview(h, 'Move');
+    expect(h.past.length).toBe(0);
+  });
+
+  it('updateGroup with value-equal fields is also a no-op', () => {
+    const base = createStarterDocument();
+    const { doc, groupId } = createGroup(base, 'Head');
+    expect(updateGroup(doc, groupId, { name: 'Head', visible: true })).toBe(doc);
+    expect(updateGroup(doc, groupId, { name: 'Face' })).not.toBe(doc);
+  });
+
+  it('documentsEqual compares sculpt / paint field references too', () => {
+    const doc = createStarterDocument();
+    expect(documentsEqual(doc, { ...doc })).toBe(true);
+    expect(documentsEqual(doc, { ...doc, parts: doc.parts.slice() })).toBe(true); // same records
+    expect(documentsEqual(doc, setSculptField(doc, applyPullStamp(doc.sculptField, [0, 10, 0], 6, 1, false).field))).toBe(false);
+    expect(documentsEqual(doc, { ...doc, paintField: { strokes: [] } })).toBe(false);
+  });
+
+  it('a real edit is still committed as exactly one entry', () => {
+    let h = beginPreview(createHistory(createStarterDocument()));
+    h = updatePreview(h, nudge(h.present, 'parcel-lobes', 4));
+    h = commitPreview(h, 'Move');
+    expect(h.past.length).toBe(1);
   });
 });
 

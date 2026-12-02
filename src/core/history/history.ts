@@ -7,6 +7,7 @@
 // replace `present`; nothing is pushed until `commitPreview`.
 
 import type { ClayDocument } from '../document/types';
+import { valueEqual } from '../document/valueEqual';
 
 export const DEFAULT_MAX_HISTORY = 100;
 
@@ -36,11 +37,31 @@ export function createHistory(doc: ClayDocument, maxEntries: number = DEFAULT_MA
   return { past: [], present: doc, future: [], maxEntries: Math.max(1, Math.floor(maxEntries)), previewBase: null };
 }
 
-/** Shallow document equality: same references for parts / groups and same scalars. */
+/**
+ * Element-wise record equality: identical references, or (when a record was rebuilt, e.g. a drag
+ * that returned to its start values) value-equal records. Records are tiny, so this stays cheap.
+ */
+function sameRecords<T>(a: readonly T[], b: readonly T[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && !valueEqual(a[i], b[i])) return false;
+  return true;
+}
+
+/**
+ * Document equality: same part / group records (by reference or value), same sculpt and paint
+ * field REFERENCES (brick / stroke data is never deep-compared), and same scalars.
+ */
 export function documentsEqual(a: ClayDocument, b: ClayDocument): boolean {
   return (
     a === b ||
-    (a.parts === b.parts && a.groups === b.groups && a.title === b.title && a.finish === b.finish && a.version === b.version)
+    (a.title === b.title &&
+      a.finish === b.finish &&
+      a.version === b.version &&
+      a.sculptField === b.sculptField &&
+      a.paintField === b.paintField &&
+      sameRecords(a.parts, b.parts) &&
+      sameRecords(a.groups, b.groups))
   );
 }
 

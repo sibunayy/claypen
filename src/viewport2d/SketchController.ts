@@ -81,8 +81,6 @@ export class SketchController {
   private penEverSeen = false;
   private penDownCount = 0;
   private penLastT = -Infinity;
-  /** "Pencil draws, fingers navigate". */
-  private fingersNavigatePref = true;
 
   private hover: HoverRing | null = null;
   private rafId: number | null = null;
@@ -101,7 +99,7 @@ export class SketchController {
       camera: () => this.camera,
       view: () => useDocumentStore.getState().activeView2d,
       tool: () => useUIStore.getState().activeTool2d,
-      fingersNavigate: () => this.fingersNavigatePref && this.penEverSeen,
+      fingersNavigate: () => useUIStore.getState().pencilDrawsFingersNavigate && this.penEverSeen,
       panBy: (dx, dy) => {
         this.camera = panByScreen(this.camera, dx, dy);
         this.userMoved = true;
@@ -171,6 +169,8 @@ export class SketchController {
       this.cleanups.push(() => mq.removeEventListener('change', refreshTheme));
     }
 
+    this.bindDprListener();
+
     this.cleanups.push(
       useDocumentStore.subscribe((state, prev) => {
         if (state.selectedPartId !== prev.selectedPartId) this.engine.resetSelection();
@@ -184,6 +184,29 @@ export class SketchController {
       }),
     );
   }
+
+  /**
+   * Moving the window to another screen, or browser / Stage Manager zoom, changes
+   * `devicePixelRatio` without resizing the canvas — re-arm a dppx query and redraw crisply.
+   */
+  private dprQuery: MediaQueryList | null = null;
+
+  private bindDprListener(): void {
+    if (this.disposed || typeof window.matchMedia !== 'function') return;
+    try {
+      this.dprQuery?.removeEventListener('change', this.handleDprChange);
+      this.dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      this.dprQuery.addEventListener('change', this.handleDprChange);
+    } catch {
+      this.dprQuery = null; // unsupported media query
+    }
+  }
+
+  private handleDprChange = (): void => {
+    if (this.disposed) return;
+    this.requestDraw(); // `draw()` re-reads the capped DPR and resizes the backing store
+    this.bindDprListener(); // the query is bound to ONE ratio, so follow the new one
+  };
 
   setInsets(insets: { top: number; right: number; left: number; bottom?: number }): void {
     const next: ClearInsets = {
@@ -211,11 +234,6 @@ export class SketchController {
     this.userMoved = false;
     this.camera = fitPlate(this.camera);
     this.requestDraw();
-  }
-
-  /** Pencil draws, fingers navigate. */
-  setFingersNavigate(on: boolean): void {
-    this.fingersNavigatePref = on;
   }
 
   private measure(): void {
@@ -516,6 +534,8 @@ export class SketchController {
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.rafId = null;
     this.engine.dispose();
+    this.dprQuery?.removeEventListener('change', this.handleDprChange);
+    this.dprQuery = null;
     registerVertexDeleter(null);
     delete window.__claypenSketch;
     for (const fn of this.cleanups.splice(0)) fn();

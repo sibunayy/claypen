@@ -3,6 +3,7 @@ import { DEFAULT_SPLIT_RATIO, type ThemePreference } from './splitMath';
 const SPLIT_RATIO_KEY = 'claypen.splitRatio';
 const THEME_KEY = 'claypen.theme';
 const REDUCE_TRANSPARENCY_KEY = 'claypen.reduceTransparency';
+const PENCIL_NAVIGATE_KEY = 'claypen.pencilDrawsFingersNavigate';
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -99,6 +100,30 @@ export function saveReduceTransparency(
   if (!storage) return;
   try {
     storage.setItem(REDUCE_TRANSPARENCY_KEY, value ? 'true' : 'false');
+  } catch {
+    // Ignore
+  }
+}
+
+/** "Pencil draws, fingers navigate" — shared by the 2D and 3D viewports; on by default. */
+export function loadPencilDrawsFingersNavigate(
+  storage: StorageLike | null = getDefaultStorage(),
+): boolean {
+  if (!storage) return true;
+  try {
+    return storage.getItem(PENCIL_NAVIGATE_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function savePencilDrawsFingersNavigate(
+  value: boolean,
+  storage: StorageLike | null = getDefaultStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(PENCIL_NAVIGATE_KEY, value ? 'true' : 'false');
   } catch {
     // Ignore
   }

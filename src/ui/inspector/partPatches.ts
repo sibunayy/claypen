@@ -6,7 +6,9 @@ import type { DocumentPart, PartPatch } from '../../core/document/types';
 import { MAX_TAPER, resolveSideProfile } from '../../core/sdf/primitives';
 import type { ShapeParams } from '../../core/sdf/types';
 
-export type Rgb = readonly [number, number, number];
+import { hexToRgb, rgbToHex, type Rgb } from '../../core/geometry/colour';
+
+export { hexToRgb, rgbToHex, type Rgb };
 
 /** The 8 curated clay colours (sRGB-normalised). */
 export const CLAY_SWATCHES: ReadonlyArray<{ id: string; label: string; rgb: Rgb }> = [
@@ -34,19 +36,6 @@ export function radToDeg(rad: number): number {
 
 export function rgbEqual(a: Rgb, b: Rgb, eps: number = 0.004): boolean {
   return Math.abs(a[0] - b[0]) < eps && Math.abs(a[1] - b[1]) < eps && Math.abs(a[2] - b[2]) < eps;
-}
-
-export function rgbToHex(rgb: Rgb): string {
-  return `#${rgb
-    .map((v) => Math.round(clamp(v, 0, 1) * 255).toString(16).padStart(2, '0'))
-    .join('')}`;
-}
-
-export function hexToRgb(hex: string): Rgb | null {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m || !m[1]) return null;
-  const n = parseInt(m[1], 16);
-  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
 /** Replace one or more `params` fields. */

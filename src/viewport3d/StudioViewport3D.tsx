@@ -4,6 +4,7 @@ import type { ScenePart } from '../core/sdf/types';
 import { useDocumentStore } from '../store/documentStore';
 import { useUIStore } from '../store/uiStore';
 import { measurePaneInsets, type PaneInsets } from '../ui/measureObstruction';
+import { SculptQuickBar } from '../ui/SculptQuickBar';
 import { StudioController } from './StudioController';
 import styles from './StudioViewport3D.module.css';
 
@@ -76,7 +77,10 @@ export function StudioViewport3D() {
         controllerRef.current = controller;
         controller.setInsets(measurePaneInsets(root));
         const state = useDocumentStore.getState();
-        controller.setParts(documentToSceneParts(state.history.present), true);
+        controller.setParts(documentToSceneParts(state.history.present), true, {
+          sculptField: state.history.present.sculptField,
+          paintField: state.history.present.paintField,
+        });
         controller.setPickedPartId(state.selectedPartId);
         controller.setCutOutGhost(
           getCutOutWireframeParts(state.history.present, state.selectedPartId),
@@ -97,12 +101,14 @@ export function StudioViewport3D() {
   // Live document -> 3D. Imperative subscription (no React re-render): only geometry-affecting
   // changes (a different compiled part list) remesh; selection / finish / tool changes never do.
   useEffect(() => {
-    let lastParts: readonly ScenePart[] = documentToSceneParts(
-      useDocumentStore.getState().history.present,
-    );
+    const initial = useDocumentStore.getState();
+    let lastParts: readonly ScenePart[] = documentToSceneParts(initial.history.present);
+    let lastSculpt = initial.history.present.sculptField;
+    let lastPaint = initial.history.present.paintField;
+    let lastPatchSeq = initial.meshPatchSeq;
     let lastGhost: readonly ScenePart[] = [];
     let lastSelected: string | null = null;
-    let lastFinish = useDocumentStore.getState().history.present.finish;
+    let lastFinish = initial.history.present.finish;
 
     return useDocumentStore.subscribe((state) => {
       const controller = controllerRef.current;
@@ -110,9 +116,33 @@ export function StudioViewport3D() {
       const doc = state.history.present;
 
       const parts = documentToSceneParts(doc);
+      const fieldsChanged = doc.sculptField !== lastSculpt || doc.paintField !== lastPaint;
+      const patchRequested = state.meshPatchSeq !== lastPatchSeq && state.lastDirtyBounds !== null;
+      lastPatchSeq = state.meshPatchSeq;
+
       if (!sameParts(parts, lastParts)) {
         lastParts = parts;
-        controller.setParts(parts, true, { reframe: false });
+        lastSculpt = doc.sculptField;
+        lastPaint = doc.paintField;
+        controller.setParts(parts, true, {
+          reframe: false,
+          sculptField: doc.sculptField,
+          paintField: doc.paintField,
+        });
+      } else if (fieldsChanged) {
+        lastSculpt = doc.sculptField;
+        lastPaint = doc.paintField;
+        if (patchRequested && state.lastDirtyBounds) {
+          // Live stroke / rollback: remesh only the chunks under the dirty region.
+          controller.patchClay(parts, state.lastDirtyBounds, doc.sculptField, doc.paintField);
+        } else {
+          // Undo / redo / clear: region unknown, so rebuild once.
+          controller.setParts(parts, true, {
+            reframe: false,
+            sculptField: doc.sculptField,
+            paintField: doc.paintField,
+          });
+        }
       }
 
       if (state.selectedPartId !== lastSelected) {
@@ -230,6 +260,7 @@ export function StudioViewport3D() {
           </button>
         </div>
       )}
+      <SculptQuickBar paneRef={rootRef} />
       <div className={`${styles.viewCaption} tabular-nums`}>3D Studio · Perspective</div>
     </div>
   );

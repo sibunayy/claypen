@@ -595,3 +595,37 @@
   min-height: 96px;
   text-align: center;
 }
+
+/* ---- Brush / Paint sections (3D) ---- */
+
+.fullBtn {
+  width: 100%;
+}
+
+.pickerStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.hexRow {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-8);
+}
+
+.hexPreview {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline-raised);
+}
+
+.hexLabel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
