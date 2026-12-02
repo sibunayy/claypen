@@ -13,6 +13,7 @@ import {
 import { nextPartId, nextPartName } from '../core/document/document';
 import { createImportedMeshPart } from '../core/document/factories';
 import { useDocumentStore } from '../store/documentStore';
+import { importProjectDocument } from '../store/galleryStore';
 import { studioBus } from '../viewport3d/studioBus';
 import type { StlParsedResponse } from '../worker/protocol';
 import { ProjectFileError, parseProjectJson } from './projectJson';
@@ -125,7 +126,14 @@ async function openProjectText(text: string, scheduler: ImportScheduler): Promis
     return { kind: 'failed', message: 'worker' };
   }
 
-  useDocumentStore.getState().resetDocument(parsed.document);
+  // An opened file becomes its own saved toy, so it is autosaved from here on and shows up in
+  // My Toys (and the toy that was open stays safely in the gallery).
+  try {
+    await importProjectDocument(parsed.document, parsed.document.title);
+  } catch {
+    toast("Couldn't open that project");
+    return { kind: 'failed', message: 'storage' };
+  }
   studioBus.frameAll();
   const stillMissing = parsed.missingAssetIds.filter((id) => !hasAsset(id));
   const title = parsed.document.title;

@@ -6,6 +6,7 @@
 
 import type { StoredMeshAsset } from '../assets/assetStore';
 import type { ClayDocument, DocumentPart, FinishId, PartGroup, PrintSettings } from '../core/document/types';
+import { migrateDocument } from '../core/document/migrate';
 import { DOCUMENT_VERSION } from '../core/document/types';
 import type { StlBounds } from '../core/io/stlParser';
 import type { PaintFieldData } from '../core/sdf/paintField';
@@ -278,7 +279,7 @@ export function parseProjectJson(rawText: string): ParsedProject {
 
   const finish: FinishId = FINISHES.includes(docRaw.finish as FinishId) ? (docRaw.finish as FinishId) : 'matte';
   const printSettings = parsePrintSettings(docRaw.printSettings);
-  const document: ClayDocument = {
+  const decoded: ClayDocument = {
     version: DOCUMENT_VERSION,
     title: typeof docRaw.title === 'string' && docRaw.title.trim().length > 0 ? docRaw.title : 'Untitled Toy',
     finish,
@@ -288,6 +289,14 @@ export function parseProjectJson(rawText: string): ParsedProject {
     paintField: parsePaintField(docRaw.paintField),
     ...(printSettings ? { printSettings } : {}),
   };
+  // The same forward-migration every saved toy goes through, so an old or hand-edited file
+  // always opens as a complete, valid document.
+  let document: ClayDocument;
+  try {
+    document = migrateDocument(decoded);
+  } catch (err) {
+    throw new ProjectFileError(err instanceof Error ? err.message : NOT_A_PROJECT);
+  }
 
   const assets: StoredMeshAsset[] = [];
   const bundled = isRecord(project.assets) ? project.assets : {};

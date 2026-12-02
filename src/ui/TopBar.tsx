@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { canRedo, canUndo, peekRedoLabel, peekUndoLabel } from '../core/history/history';
 import { useDocumentStore } from '../store/documentStore';
+import { useGalleryStore } from '../store/galleryStore';
 import { useUIStore } from '../store/uiStore';
 import type { ViewMode } from '../store/splitMath';
 import {
@@ -42,34 +43,61 @@ export function TopBar() {
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
   const printCheckOpen = useUIStore((s) => s.printCheckOpen);
   const exportOpen = useUIStore((s) => s.exportOpen);
+  const galleryOpen = useUIStore((s) => s.galleryOpen);
   const printStatus = useUIStore((s) => s.printStatus);
   const setPrintCheckOpen = useUIStore((s) => s.setPrintCheckOpen);
   const setExportOpen = useUIStore((s) => s.setExportOpen);
 
+  const activeProjectId = useGalleryStore((s) => s.activeProjectId);
+  const renameProject = useGalleryStore((s) => s.renameProject);
+  const refreshActiveThumbnail = useGalleryStore((s) => s.refreshActiveThumbnail);
+  const setGalleryOpen = useUIStore((s) => s.setGalleryOpen);
+
   const [editingTitle, setEditingTitle] = useState(false);
   const [draftTitle, setDraftTitle] = useState(projectTitle);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  /** One inline edit finishes exactly once (Enter, Escape or blur, whichever comes first). */
+  const titleFinishedRef = useRef(true);
+
+  const beginTitleEdit = () => {
+    titleFinishedRef.current = false;
+    setDraftTitle(projectTitle);
+    setEditingTitle(true);
+  };
 
   useEffect(() => {
     if (editingTitle) {
-      setDraftTitle(projectTitle);
       titleInputRef.current?.focus();
       titleInputRef.current?.select();
     }
-  }, [editingTitle, projectTitle]);
+  }, [editingTitle]);
 
-  const commitTitle = () => {
-    setProjectTitle(draftTitle);
+  const finishTitleEdit = (commit: boolean) => {
+    if (titleFinishedRef.current) return;
+    titleFinishedRef.current = true;
     setEditingTitle(false);
+    const next = draftTitle.trim();
+    // Escape or an empty name quietly keeps the old title; nothing is lost.
+    if (!commit || next.length === 0 || next === projectTitle) return;
+    if (activeProjectId !== null) void renameProject(activeProjectId, next);
+    else setProjectTitle(next);
   };
 
   const handleTitleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
-      commitTitle();
+      e.preventDefault();
+      finishTitleEdit(true);
     } else if (e.key === 'Escape') {
-      setDraftTitle(projectTitle);
-      setEditingTitle(false);
+      e.preventDefault();
+      e.stopPropagation();
+      finishTitleEdit(false);
     }
+  };
+
+  const openGallery = () => {
+    // Refresh the open toy's card before the sheet appears (flush + same-task thumbnail).
+    void refreshActiveThumbnail();
+    setGalleryOpen(true);
   };
 
   const isPanelActive = compact ? bottomSheetSnap !== 'closed' : panelOpen;
@@ -95,10 +123,16 @@ export function TopBar() {
           {!compact && (
             <button
               type="button"
-              className={`${styles.pillButton} ${styles.inactive}`}
-              aria-disabled="true"
-              tabIndex={-1}
-              title="My Toys (coming in Milestone 7)"
+              className={`${styles.pillButton} ${galleryOpen ? styles.iconButtonActive : ''}`}
+              aria-haspopup="dialog"
+              aria-expanded={galleryOpen}
+              title="My Toys"
+              data-testid="my-toys-button"
+              onClick={(e) => {
+                // Safari doesn't focus a button on tap: do it so the sheet can hand focus back.
+                e.currentTarget.focus();
+                openGallery();
+              }}
             >
               <IconGallery />
               <span className={styles.buttonLabel}>My Toys</span>
@@ -112,18 +146,20 @@ export function TopBar() {
               className={styles.titleInput}
               value={draftTitle}
               onChange={(e) => setDraftTitle(e.target.value)}
-              onBlur={commitTitle}
+              onBlur={() => finishTitleEdit(true)}
               onKeyDown={handleTitleKeyDown}
               aria-label="Project title"
+              data-testid="project-title-input"
               maxLength={48}
             />
           ) : (
             <button
               type="button"
               className={styles.titleButton}
-              onClick={() => setEditingTitle(true)}
-              title="Rename project"
+              onClick={beginTitleEdit}
+              title="Rename toy"
               aria-label={`Project title: ${projectTitle}. Tap to rename.`}
+              data-testid="project-title"
             >
               <span className={styles.titleText}>{projectTitle}</span>
             </button>

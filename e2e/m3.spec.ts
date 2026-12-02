@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { skipOnboarding } from './helpers';
 
 /** World millimetres → client px on the 2D sketch canvas (Front view: u = X, v = Y). */
 async function toClient(page: Page, u: number, v: number): Promise<[number, number]> {
@@ -48,6 +49,7 @@ async function touch(
 const consoleProblems = new WeakMap<Page, string[]>();
 
 test.beforeEach(async ({ page }) => {
+  await skipOnboarding(page);
   const problems: string[] = [];
   consoleProblems.set(page, problems);
   page.on('console', (m) => {

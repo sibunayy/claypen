@@ -22,6 +22,8 @@ import { SettingsModal } from './SettingsModal';
 import { ShortcutsModal } from './ShortcutsModal';
 import { PrintCheckPopover } from './PrintCheckPopover';
 import { ExportModal } from './ExportModal';
+import { GalleryModal } from './GalleryModal';
+import { OnboardingModal } from './OnboardingModal';
 import { DropOverlay } from './DropOverlay';
 import { ToastPill } from './ToastPill';
 import styles from './LiveSplitView.module.css';
@@ -38,6 +40,8 @@ export function LiveSplitView() {
   const shortcutsOpen = useUIStore((s) => s.shortcutsOpen);
   const printCheckOpen = useUIStore((s) => s.printCheckOpen);
   const exportOpen = useUIStore((s) => s.exportOpen);
+  const galleryOpen = useUIStore((s) => s.galleryOpen);
+  const onboardingOpen = useUIStore((s) => s.onboardingOpen);
 
   const setViewMode = useUIStore((s) => s.setViewMode);
   const setCompactFocus = useUIStore((s) => s.setCompactFocus);
@@ -114,7 +118,9 @@ export function LiveSplitView() {
   // Delete / Backspace remove, Escape deselect.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (settingsOpen || shortcutsOpen || printCheckOpen || exportOpen) return;
+      if (settingsOpen || shortcutsOpen || printCheckOpen || exportOpen || galleryOpen || onboardingOpen) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -246,7 +252,17 @@ export function LiveSplitView() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [compact, settingsOpen, shortcutsOpen, printCheckOpen, exportOpen, setCompactFocus, setViewMode]);
+  }, [
+    compact,
+    settingsOpen,
+    shortcutsOpen,
+    printCheckOpen,
+    exportOpen,
+    galleryOpen,
+    onboardingOpen,
+    setCompactFocus,
+    setViewMode,
+  ]);
 
   const isPortrait = orientation === 'portrait';
   const axisSize = isPortrait ? containerExtent.h : containerExtent.w;
@@ -365,6 +381,8 @@ export function LiveSplitView() {
       <ShortcutsModal />
       <PrintCheckPopover />
       <ExportModal />
+      <GalleryModal />
+      <OnboardingModal />
       <DropOverlay />
       <ToastPill />
       <ContextPill />

@@ -1,0 +1,304 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--safe-top) + var(--space-16)) calc(var(--safe-right) + var(--space-16))
+    calc(var(--safe-bottom) + var(--space-16)) calc(var(--safe-left) + var(--space-16));
+  background: var(--backdrop-scrim);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  width: 100%;
+  max-width: 440px;
+  max-height: 100%;
+  padding: var(--space-20);
+  border-radius: var(--radius-lg);
+  background: var(--surface-glass-strong);
+  backdrop-filter: var(--backdrop-blur);
+  -webkit-backdrop-filter: var(--backdrop-blur);
+  border: 1px solid var(--hairline-raised);
+  box-shadow: var(--glass-inset), var(--shadow-modal);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.topRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.stepCount {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.skipBtn {
+  min-width: 64px;
+  min-height: 44px;
+  margin-right: -8px;
+  padding: 0 var(--space-16);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-spring);
+}
+
+@media (hover: hover) {
+  .skipBtn:hover {
+    background: var(--surface-control-hover);
+    color: var(--text-primary);
+  }
+}
+
+.skipBtn:active {
+  background: var(--surface-control-active);
+}
+
+.artWrap {
+  display: grid;
+  place-items: center;
+  padding: var(--space-8);
+  border-radius: var(--radius-md);
+  background: linear-gradient(165deg, var(--bg-studio-start), var(--bg-studio-end));
+  color: var(--text-secondary);
+}
+
+.art {
+  display: block;
+  width: 100%;
+  max-width: 360px;
+  height: auto;
+  overflow: visible;
+}
+
+/* --- Illustration parts ---------------------------------------------------------------------- */
+
+.panel {
+  fill: var(--surface-control);
+  stroke: var(--hairline-raised);
+  stroke-width: 1.5;
+}
+
+.sketch {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.25;
+  stroke-dasharray: 5 6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sketchLine {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.25;
+  stroke-linecap: round;
+}
+
+.ink {
+  fill: currentColor;
+}
+
+.arrow {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.shadow {
+  fill: var(--clay-floor-shadow);
+}
+
+.clay {
+  fill: var(--accent);
+  fill-opacity: 0.92;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.shine {
+  fill: none;
+  stroke: var(--clay-highlight);
+  stroke-opacity: 0.85;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.groove {
+  fill: none;
+  stroke: var(--clay-shadow);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.dabA {
+  fill: var(--accent);
+}
+
+.dabB {
+  fill: var(--status-ok);
+}
+
+.dabC {
+  fill: var(--status-warn);
+}
+
+.pencil {
+  fill: var(--surface-segment-thumb);
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.pencilTip {
+  fill: var(--accent);
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.edge {
+  fill: none;
+  stroke: var(--clay-shadow);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-opacity: 0.7;
+}
+
+.badge {
+  fill: var(--status-ok);
+}
+
+.tick {
+  fill: none;
+  stroke: var(--surface-opaque);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chip {
+  fill: var(--surface-control);
+  stroke: var(--hairline-raised);
+  stroke-width: 1.5;
+}
+
+.chipText {
+  fill: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* --- Copy, dots, footer ---------------------------------------------------------------------- */
+
+.copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  min-height: 92px;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+
+.text {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.dots {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-8);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--surface-control-active);
+  transition:
+    background-color var(--duration-fast) var(--ease-spring),
+    width var(--duration-fast) var(--ease-spring);
+}
+
+.dotActive {
+  width: 22px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.backBtn,
+.nextBtn {
+  min-height: 48px;
+  padding: 0 var(--space-24);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-base);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-spring),
+    transform var(--duration-fast) var(--ease-spring);
+}
+
+.backBtn {
+  border: 1px solid var(--hairline);
+  background: var(--surface-control);
+  color: var(--text-primary);
+}
+
+.nextBtn {
+  margin-left: auto;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+@media (hover: hover) {
+  .backBtn:hover {
+    background: var(--surface-control-hover);
+  }
+
+  .nextBtn:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    filter: brightness(1.08);
+  }
+}
+
+.backBtn:active,
+.nextBtn:active {
+  transform: scale(0.97);
+}

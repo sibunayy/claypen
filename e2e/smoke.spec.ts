@@ -1,4 +1,9 @@
 import { expect, test } from '@playwright/test';
+import { skipOnboarding } from './helpers';
+
+test.beforeEach(async ({ page }) => {
+  await skipOnboarding(page);
+});
 
 test('loads Live Split View, switches 2D|Split|3D, drags divider, and picks clay', async ({ page }) => {
   await page.goto('/');

@@ -108,7 +108,7 @@
   color: var(--accent);
 }
 
-/* Deliberately "not yet" for future-milestone controls */
+/* Undo / Redo with nothing to undo or redo yet: visible but quiet, and out of the tab order. */
 .inactive {
   color: var(--text-disabled);
   cursor: default;
@@ -144,15 +144,19 @@
   white-space: nowrap;
 }
 
+/* 44 px tall (the touch floor) and 16 px type: smaller makes iOS Safari zoom in on focus. */
 .titleInput {
-  height: 36px;
-  width: 148px;
+  height: 44px;
+  width: 188px;
+  max-width: 100%;
+  min-width: 0;
   padding: 0 var(--space-12);
   border-radius: var(--radius-pill);
   border: 1px solid var(--accent);
   background: var(--surface-control);
   color: var(--text-primary);
-  font-size: var(--text-sm);
+  font-family: inherit;
+  font-size: 16px;
   font-weight: 600;
   outline: none;
 }

@@ -1,8 +1,16 @@
 import { useEffect, useRef, type MouseEvent } from 'react';
 import { useUIStore } from '../store/uiStore';
 import type { ThemePreference } from '../store/splitMath';
+import { useGalleryStore } from '../store/galleryStore';
 import { IconChevronRight, IconClose } from './Icons';
+import { useOfflineStatus, type OfflineStatus } from './useOfflineStatus';
 import styles from './SettingsModal.module.css';
+
+const OFFLINE_COPY: Readonly<Record<OfflineStatus, string>> = {
+  ready: 'Ready to work offline · your toys stay on this device',
+  checking: 'Getting ready to work offline…',
+  unavailable: 'Your toys are saved on this device · offline mode switches on in the installed app',
+};
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]):not([aria-disabled="true"]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -18,6 +26,10 @@ export function SettingsModal() {
   const setShortcutsOpen = useUIStore((s) => s.setShortcutsOpen);
   const setPrintCheckOpen = useUIStore((s) => s.setPrintCheckOpen);
   const setExportOpen = useUIStore((s) => s.setExportOpen);
+  const setGalleryOpen = useUIStore((s) => s.setGalleryOpen);
+  const setOnboardingOpen = useUIStore((s) => s.setOnboardingOpen);
+  const refreshActiveThumbnail = useGalleryStore((s) => s.refreshActiveThumbnail);
+  const offlineStatus = useOfflineStatus(settingsOpen);
   const setTheme = useUIStore((s) => s.setTheme);
   const setReduceTransparency = useUIStore((s) => s.setReduceTransparency);
   const setPencilNavigate = useUIStore((s) => s.setPencilDrawsFingersNavigate);
@@ -171,6 +183,22 @@ export function SettingsModal() {
             <button
               type="button"
               className={styles.linkRow}
+              data-testid="open-gallery"
+              onClick={() => {
+                setSettingsOpen(false);
+                void refreshActiveThumbnail();
+                setGalleryOpen(true);
+              }}
+            >
+              <span className={styles.rowText}>
+                <span className={styles.label}>My Toys (Gallery)</span>
+                <span className={styles.hint}>Reopen a saved toy or start from a starter</span>
+              </span>
+              <IconChevronRight />
+            </button>
+            <button
+              type="button"
+              className={styles.linkRow}
               data-testid="open-print-check"
               onClick={() => {
                 setSettingsOpen(false);
@@ -204,6 +232,21 @@ export function SettingsModal() {
         <button
           type="button"
           className={styles.linkRow}
+          data-testid="open-onboarding"
+          onClick={() => {
+            setSettingsOpen(false);
+            setOnboardingOpen(true);
+          }}
+        >
+          <span className={styles.rowText}>
+            <span className={styles.label}>Quick-Start Guide</span>
+            <span className={styles.hint}>Three short steps to get going</span>
+          </span>
+          <IconChevronRight />
+        </button>
+        <button
+          type="button"
+          className={styles.linkRow}
           data-testid="open-shortcuts"
           onClick={() => {
             setSettingsOpen(false);
@@ -216,6 +259,11 @@ export function SettingsModal() {
           </span>
           <IconChevronRight />
         </button>
+
+        <p className={styles.offlineNote} data-testid="offline-status" data-status={offlineStatus}>
+          <span className={styles.offlineDot} aria-hidden="true" />
+          {OFFLINE_COPY[offlineStatus]}
+        </p>
       </div>
     </div>
   );

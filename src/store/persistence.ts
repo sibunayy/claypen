@@ -6,6 +6,7 @@ const REDUCE_TRANSPARENCY_KEY = 'claypen.reduceTransparency';
 const PENCIL_NAVIGATE_KEY = 'claypen.pencilDrawsFingersNavigate';
 const SNAP_ENABLED_KEY = 'claypen.snapEnabled';
 const SNAP_GRID_KEY = 'claypen.snapGridMm';
+export const ONBOARDING_SEEN_KEY = 'claypen.onboardingSeen';
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -148,6 +149,29 @@ export function saveSnapEnabled(
   if (!storage) return;
   try {
     storage.setItem(SNAP_ENABLED_KEY, value ? 'true' : 'false');
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Whether the Quick-Start guide has been seen (or skipped). `false` only on a genuine first
+ * visit. When storage is unreachable the guide is treated as seen: it could never be remembered,
+ * so showing it on every launch would just be a nag.
+ */
+export function loadOnboardingSeen(storage: StorageLike | null = getDefaultStorage()): boolean {
+  if (!storage) return true;
+  try {
+    return storage.getItem(ONBOARDING_SEEN_KEY) === '1';
+  } catch {
+    return true;
+  }
+}
+
+export function saveOnboardingSeen(storage: StorageLike | null = getDefaultStorage()): void {
+  if (!storage) return;
+  try {
+    storage.setItem(ONBOARDING_SEEN_KEY, '1');
   } catch {
     // Ignore
   }

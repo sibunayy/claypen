@@ -1,9 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
+import { skipOnboarding } from './helpers';
 
 /** Console errors / warnings / page errors per page, collected from before the first navigation. */
 const problems = new WeakMap<Page, string[]>();
 
 test.beforeEach(async ({ page }) => {
+  await skipOnboarding(page);
   const list: string[] = [];
   problems.set(page, list);
   page.on('console', (m) => {

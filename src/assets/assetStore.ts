@@ -11,6 +11,7 @@
 import type { ClayDocument } from '../core/document/types';
 import type { StlBounds } from '../core/io/stlParser';
 import type { ScenePart } from '../core/sdf/types';
+import { DB_NAME, STORE_ASSETS, openClayPenDb, resetDbForTests } from '../storage/db';
 
 export interface StoredMeshAsset {
   /** Content hash (`stl-` + 16 hex chars) from `parseStl`. */
@@ -37,14 +38,13 @@ export interface AssetWorkerLike {
   registerAsset(assetId: string, positions: Float32Array, indices: Uint32Array): Promise<unknown>;
 }
 
-export const ASSET_DB_NAME = 'claypen-db';
-export const ASSET_STORE_NAME = 'claypen-assets';
-const ASSET_DB_VERSION = 1;
+// The connection (and its schema upgrade) is shared with the project store: see `storage/db.ts`.
+export const ASSET_DB_NAME = DB_NAME;
+export const ASSET_STORE_NAME = STORE_ASSETS;
 
 const memory = new Map<string, StoredMeshAsset>();
 const listeners = new Set<() => void>();
 let initPromise: Promise<void> | null = null;
-let dbPromise: Promise<IDBDatabase | null> | null = null;
 
 declare global {
   interface Window {
@@ -76,28 +76,7 @@ export function subscribeAssets(listener: () => void): () => void {
 // ---------------------------------------------------------------------------
 
 function openDb(): Promise<IDBDatabase | null> {
-  if (dbPromise) return dbPromise;
-  dbPromise = new Promise<IDBDatabase | null>((resolve) => {
-    try {
-      if (typeof indexedDB === 'undefined') {
-        resolve(null);
-        return;
-      }
-      const request = indexedDB.open(ASSET_DB_NAME, ASSET_DB_VERSION);
-      request.onupgradeneeded = () => {
-        const db = request.result;
-        if (!db.objectStoreNames.contains(ASSET_STORE_NAME)) {
-          db.createObjectStore(ASSET_STORE_NAME, { keyPath: 'assetId' });
-        }
-      };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => resolve(null);
-      request.onblocked = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-  return dbPromise;
+  return openClayPenDb();
 }
 
 function isStoredAsset(value: unknown): value is StoredMeshAsset {
@@ -210,7 +189,7 @@ export function clearMemoryForTests(): void {
   memory.clear();
   listeners.clear();
   initPromise = null;
-  dbPromise = null;
+  resetDbForTests();
 }
 
 function importedAssetIds(source: ClayDocument | readonly ScenePart[]): string[] {

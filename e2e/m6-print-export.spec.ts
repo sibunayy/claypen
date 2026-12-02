@@ -1,4 +1,5 @@
 import { expect, test, type Download, type Page } from '@playwright/test';
+import { skipOnboarding } from './helpers';
 
 /** Console errors / warnings / page errors per page, collected from before the first navigation. */
 const problems = new WeakMap<Page, string[]>();
@@ -7,6 +8,7 @@ const problems = new WeakMap<Page, string[]>();
 test.describe.configure({ timeout: 120_000 });
 
 test.beforeEach(async ({ page }) => {
+  await skipOnboarding(page);
   // Remember every Blob handed to an object URL so a test can inspect what was downloaded.
   await page.addInitScript(() => {
     const w = window as unknown as { __blobs: Blob[] };

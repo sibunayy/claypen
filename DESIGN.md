@@ -1,6 +1,6 @@
 # ClayPen Design System
 
-The values, materials, layout rules and copy voice this build actually ships, so Milestones 2–7 can add surfaces without inventing anything.
+The values, materials, layout rules and copy voice this build actually ships (through Milestone 7), so new surfaces can be added without inventing anything.
 
 Product truth, users, and scope live in [PRODUCT.md](./PRODUCT.md). This file does not restate them.
 
@@ -109,7 +109,7 @@ Light shadows are deliberately tighter (22 px vs 24 px, 48 px vs 52 px) and far 
 | `--text-sm` | `13px` | Control labels, tabs, view captions, panel body |
 | `--text-base` | `15px` | App base size, empty-state titles, clay captions |
 | `--text-md` | `17px` | Dialog titles |
-| `--text-lg` | `22px` | **Defined, unused** — no display role exists yet |
+| `--text-lg` | `22px` | Quick-Start step titles (the only display role so far) |
 | `--text-xl` | `28px` | **Defined, unused** |
 
 Global line height is `1.35`; long-form hints override to `1.45`. Body text is `--text-base` from `html`, so any new element inherits 15 px unless you say otherwise.
@@ -125,7 +125,7 @@ Colours:
 
 Weight is `400` default, `500` for captions and tool labels, `600` for control labels, tabs, titles, and the project name. No other weights are in use.
 
-**Disabled is a colour, not an opacity.** The `inactive` pattern in `TopBar` uses `--text-disabled` plus `pointer-events: none` and `tabIndex={-1}`, so "coming in Milestone 3" controls are unreachable but still visible. Keep that pattern for shipped-then-enabled features; it tells the user the studio is real.
+**Disabled is a colour, not an opacity.** The `inactive` pattern in `TopBar` uses `--text-disabled` plus `pointer-events: none` and `tabIndex={-1}`. As of Milestone 7 it is used only for **Undo / Redo while there is nothing to undo or redo**: no placeholder control is left anywhere in the top bar or the tool rails (an end-to-end test asserts it). Do not ship a visible-but-dead button again; if a feature is not built, leave the control out.
 
 **Uppercase eyebrow** (used once, on the Layers header): 11 px, 600, `letter-spacing: 0.06em`, `--text-secondary`. This is the only uppercase text in the build.
 
@@ -146,7 +146,7 @@ Weight is `400` default, `500` for captions and tool labels, `600` for control l
 | `--slider-fill` | `var(--accent)` | `var(--accent)` |
 | `--slider-thumb` | `#F3F3F5` | `#FFFFFF` |
 
-Accent marks **active or selected, and nothing else**. In the build that means: active rail tool (soft fill + accent border + accent icon), active panel toggle, segmented active state hover border, divider grip while dragging or snapped, detent dot active, focus ring, title-edit input border, and the 2D guide ring at 34 % opacity.
+Accent marks **active or selected, and nothing else**. In the build that means: active rail tool (soft fill + accent border + accent icon), active panel toggle, segmented active state hover border, divider grip while dragging or snapped, detent dot active, focus ring, title-edit and rename input borders, the 2D guide ring at 34 % opacity, and (Milestone 7) the **open toy** in My Toys (soft fill, accent border, "Open" pill), the My Toys button while the gallery is open, the active Quick-Start progress dot, and the Quick-Start **Next / Start Sculpting** button (soft fill + accent border + primary text, never a filled accent button). The Quick-Start illustrations also use `--accent` as clay colour, because they draw the material.
 
 `--accent-soft` is a fill. `--accent` is a 1 px border, a 1 px line, or a 20 px icon stroke. There is no accent fill with white text anywhere yet — see [Known gaps](#13-known-gaps) before you build one.
 
@@ -274,7 +274,7 @@ That is why every glass surface must use the full recipe (fill + blur + inset + 
 
 **Themes.** `data-theme` on `<html>` is `system` | `light` | `dark`, persisted to `localStorage` as `claypen.theme`. Dark is the bare `:root` default; `system` resolves to light only under `prefers-color-scheme: light`. Both palettes are authored independently — different accent hue depth, different shadow spread, different thumb opacity — never an inversion.
 
-Persisted keys: `claypen.splitRatio`, `claypen.theme`, `claypen.reduceTransparency`, `claypen.pencilDrawsFingersNavigate`. All reads are defensive (try/catch, finite checks, defaults to `0.5` / `system` / `false` / `true`) because Safari private mode throws.
+Persisted keys: `claypen.splitRatio`, `claypen.theme`, `claypen.reduceTransparency`, `claypen.pencilDrawsFingersNavigate`, `claypen.snapEnabled`, `claypen.snapGridMm`, and (Milestone 7) `claypen.onboardingSeen` (`"1"` once the Quick-Start guide was finished or skipped; absent = first visit). All reads are defensive (try/catch, finite checks, defaults to `0.5` / `system` / `false` / `true`) because Safari private mode throws. Toys themselves are not in `localStorage`: they live in IndexedDB, see [Offline, My Toys & Quick-Start](#offline-my-toys--quick-start-milestone-7).
 
 ---
 
@@ -298,6 +298,15 @@ Persisted keys: `claypen.splitRatio`, `claypen.theme`, `claypen.reduceTransparen
 | Export row / AR link | height ≥ 60, 44 × 44 icon or preview | 60 |
 | Print Check fix button | height ≥ 52, pill | 52 |
 | Build plate field | 44 tall, `.tabular-nums` | 44 |
+| Project title (button and inline field) | height 44, 16 px type in the field | 44 |
+| My Toys: header buttons, close | 44 | 44 |
+| My Toys: starter card | 140 × ≥ 148 | the whole card |
+| My Toys: card thumbnail | 16 : 11 (16 : 9 under 480 px) | the whole image |
+| My Toys: Rename / Duplicate / Delete | icon over label, ≥ 44 wide × 52 tall | 52 |
+| My Toys: inline rename field | height 44, 16 px type | 44 |
+| My Toys: Delete? Delete / Keep | height 44, equal columns | 44 |
+| Quick-Start: Skip | min 64 × 44 | 44 |
+| Quick-Start: Back / Next | height 48 | 48 |
 
 The 44 px floor applies to anything pressable. Segmented buttons are the sanctioned exception because they sit inside a 3 px-padded pill that brings the composite target to 44.
 
@@ -327,6 +336,7 @@ From `src/ui/Icons.tsx`, one shared `baseProps`:
 
 Shipped 2D tools (all live since Milestone 3): Select, Draw, Shapes, Limb, Eyes, Smile, Reshape. M3 also adds the Front / Side view icons, Cut Out, Mirror X, eye, lock, trash, duplicate, folder, chevrons, sliders, convert, and the nine shape icons for the Shape picker.
 M6 adds `IconCheckCircle`, `IconAlertCircle` (Print Check rows), `IconCube` (View on Desk), `IconImport` and `IconSave`.
+M7 adds **illustrations**, not chrome icons: five Starter Preset glyphs (`PresetGlyphs.tsx`: 64 × 64 grid, 2.25 px round strokes in the tile's accent colour over a 22 % fill) and three Quick-Start drawings (320 × 180, `currentColor` lines with `--accent` clay fills, classes in `OnboardingModal.module.css`). Both stay inline SVG, `aria-hidden`, and recolour with the theme. They may be larger than 20 px because they are artwork, not controls.
 
 Shipped 3D tools: Select, Pull Clay, Push Clay, Smooth, Grab, Groove, Paint (Milestone 4) and Transform (Milestone 5, `IconTransform`, switches `activeTool3D` to `'transform'`). Select reuses the cursor icon; the 3D rail starts on Select so a first tap never changes the clay. M5 also adds `IconMagnet`, `IconMultiSelect`, `IconUngroup`, `IconUnnest`, `IconArrowUp` / `IconArrowDown` and `IconKeyboard`.
 
@@ -345,7 +355,7 @@ The shell is a single `100dvh` box with `overflow: hidden`. Inside it, two panes
 | Tool rail, right panel | 15 | `--z-chrome` | Portaled into the pane, not the shell |
 | Top bar | 20 | `--z-topbar` | `pointer-events: none` wrapper, `auto` on the bar |
 | Bottom sheet | 25 | `--z-sheet` | Compact only |
-| Modal backdrops (Settings, Shortcuts, Print Check, Export, Drop overlay) | 50 | `--z-modal` | Full-screen |
+| Modal backdrops (Settings, Shortcuts, Print Check, Export, My Toys, Quick-Start, Drop overlay) | 50 | `--z-modal` | Full-screen |
 | Toast | 51 | `--z-modal` + 1 | Above modals so "Saved …" stays readable |
 
 The top bar wrapper is `position: absolute` with `left/right` at safe-area + 16 and `display: flex; justify-content: center`, so the bar is centred on the `2D | Split | 3D` control regardless of how wide the side clusters get. Its contents are a 3-column grid: `1fr auto 1fr`, so the centre never drifts.
@@ -426,7 +436,9 @@ Shipped copy, as calibration:
 | Inspector empty | "Nothing selected" / "Select a shape to see its roundedness, thickness and colour" |
 | Layers empty | "Scene" / "No shapes yet" |
 | Transparency hint | "Use solid surfaces instead of blurred glass" |
-| Coming-soon titles | "My Toys (coming in Milestone 7)" |
+| My Toys | "My Toys", "Saved on this device · no account needed", "Open File", "Start a New Toy", "Your Toys", "Open", "Just now", "12 min ago", "Yesterday", "Rename", "Duplicate", "Delete?", "Keep", "Cute Bear copy", "Opened Cute Bear", "Cute Bear is ready", "A clean plate, ready to sketch" |
+| Quick-Start | "Step 1 of 3", "Draw flat, sculpt in 3D", "Melt, carve & paint", "Check & print anywhere", "Skip", "Back", "Next", "Start Sculpting" |
+| Offline note (Settings) | "Ready to work offline · your toys stay on this device" |
 | Print Check | "Checking model…", "Ready to print", "2 things to look at", "Fits build plate", "Solid & sealed", "Wall thickness", "No floating pieces", "Scale to Fit", "Melt Floating Pieces", "Flatten Base", "Show Highlights in 3D" |
 | Export & Import | "3D Print (STL)", "Colour 3D Print (3MF)", "3D Model (GLB)", "View on Desk (AR)", "Preparing…", "Saved untitled-toy.stl", "Imported Little Box", "Imported Little Box (scaled to fit)", "Opened Untitled Toy", "Drop a .stl or .claypen.json file", "Drop to import STL or ClayPen project" |
 | Brush hints | "Drag over the clay to build it outward.", "Draw a crease for fur lines, seams or a smile.", "Colour stays on the clay when you change its shape." |
@@ -436,7 +448,7 @@ Shipped copy, as calibration:
 Patterns worth copying:
 - **Second person, present tense, no exclamation marks.** "Sketch a shape", not "Let's sketch!".
 - **Units after the number, middot between facts.** `100 × 100 mm`, `Front view · 100 mm plate`.
-- **Coming-soon is honest.** It says the milestone. It does not pretend the button works and it does not apologise.
+- **Nothing is "coming soon".** A control that does not work yet is not drawn. Milestone 7 removed the last placeholder.
 - **Empty states say what to do next**, not what is missing: "Select a shape to see its…" beats "No properties available".
 - Labels are nouns a nine-year-old knows. "Pull Clay" and "Push Clay", not "Inflate" and "Deflate". "Groove", not "Subtractive sweep".
 
@@ -530,6 +542,21 @@ Plain-English words only: **Fits build plate · Solid & sealed · Wall thickness
 - **Import.** An STL becomes a new selected part named after the file, grounded on Y = 0; a model over 100 mm is shrunk to 80 mm ("Imported <name> (scaled to fit)"). Identical bytes are stored once (content-hash `assetId`); the document holds only the id.
 - **`.claypen.json`.** `{ format: 'claypen', schemaVersion: 1, savedAt, document, assets }`; `assets` bundles only the meshes the document references, as base64, so the document block stays tiny.
 
+### Offline, My Toys & Quick-Start (Milestone 7)
+
+Plain-English words only: **My Toys · Start a New Toy · Open · Rename · Duplicate · Delete · Quick-Start**. Never record, schema, database or sync in the interface.
+
+- **Storage.** One IndexedDB database, `claypen-db` (version 2), opened once by `storage/db.ts` for everyone. Three stores: `claypen-assets` (imported meshes, untouched by the v2 upgrade), `claypen-projects` (saved toys) and `claypen-meta` (the id of the open toy). With no IndexedDB (Vitest, Safari Private Browsing, a blocked database) every call falls back to memory and the studio keeps working for the session. A saved toy is `{ id, title, createdAt, updatedAt, schemaVersion, thumbnailDataUrl, document, assetIds }`: the document is lightweight, meshes stay in the `AssetStore` and are referenced by `assetIds`. Every read goes through `migrateDocument` (`core/document/migrate.ts`), which also opens older or hand-edited `.claypen.json` files.
+- **Autosave** (`storage/autosave.ts`). Subscribes to the document store, debounces **900 ms** (never postponed past 5 s), and writes the committed document (never a half-finished drag). Each save captures a **320 px** thumbnail through `studioBus.capturePreviewPng`, which renders and copies in the same task, so a cleared WebGL buffer is never read; when no live 3D canvas exists the old thumbnail is kept. Pending work flushes at once on `visibilitychange` (hidden), on `pagehide`, and before the gallery switches toys.
+- **Startup.** `main.tsx` waits (at most 1.8 s) for `initGallery()` before the first render, so a returning child never sees a flash of the starting clay. It reopens the last toy, else the most recent one; on a first run it saves the starting toy under a real id. A fresh toy gets a thumbnail about 1 s and 3 s after it appears, once the clay has meshed.
+- **`GalleryModal`**: the modal recipe (strong glass, `aria-modal`, Tab trap via `useDialogA11y`, Escape and backdrop close, focus returns to My Toys). Header: **My Toys**, "Saved on this device · no account needed", **Open File** (`.claypen.json` / `.stl`), close. **Start a New Toy**: five 140 px starter cards with a tinted glyph tile, name and one line. **Your Toys**: a grid of every saved toy, newest edit first, each with its thumbnail (a calm clay-plate drawing when blank), an **Open** pill on the toy that is open, name, short date, and three 52 px actions. **Rename** swaps the title for a 44 px field on the card (Enter or blur saves, Escape cancels and does not close the sheet, empty keeps the old name). **Delete** needs a second tap: the actions become "Delete?" over **Delete** (coral signal colour) and **Keep**; there is never a browser `confirm()`. Deleting the open toy opens the next saved one, or a fresh Blank Studio. Opening a `.claypen.json` saves it as its own toy.
+- **Starter Presets** (`core/presets/starterPresets.ts`): Cute Bear, Rocket Ship, Friendly Monster, Desk Charm (a heart with a Cut Out loop hole) and Blank Studio. They are ordinary editable parts (ellipsoid blobs, limbs, mirrored pairs, paired eyes and a carved smile placed on the real front surface), grounded with Flatten Base on, and a unit test proves the four toys mesh sealed, in one piece, inside the 100 mm plate.
+- **Inline title.** The top-bar name is a 44 px button; tapping it swaps in a 44 px field (16 px type so iOS never zooms in). Enter or blur renames the open toy (one undo step, gallery and autosave update at once); Escape or an empty name keeps the old one. Under 700 px the field shrinks to the space beside the **2D | 3D** switch.
+- **`OnboardingModal`**: three skippable steps with a drawing each, progress dots, **Skip** always on screen, **Back** from step 2, and **Next** that becomes **Start Sculpting**. Opens by itself when `claypen.onboardingSeen` is absent and from Settings → **Quick-Start Guide** at any time; finishing, skipping, Escape or the backdrop all remember it was seen.
+- **Settings** gains **Quick-Start Guide**, **My Toys (Gallery)** (Slide Over only, where the top bar hides My Toys) and a quiet footnote: a dot and one line that read "Getting ready to work offline…" then "Ready to work offline · your toys stay on this device" (sage dot), or the "installed app" wording when no service worker is running.
+- **Offline PWA** (`public/sw.js`, registered by `main.tsx` only in production builds). Every URL is relative to the worker or its scope, so it behaves the same at `/` and at `/claypen/`. Install pre-caches the shell (`./`, `./index.html`, the manifest, the three icons), then crawls the built bundle for `assets/…` files so the hashed scripts, styles and the geometry worker are cached on the very first visit; activate removes older `claypen-*` caches and claims open pages. Fetch handles only same-origin GETs: navigations are **network first** with the cached `./index.html` offline; `/assets/`, icons and the manifest are **cache first** and refreshed in the background.
+- **Test hygiene.** Suites that are not about the first visit call `skipOnboarding(page)` (`e2e/helpers.ts`), which sets `claypen.onboardingSeen`; `m7-gallery-offline.spec.ts` runs with virgin storage on purpose.
+
 ### Add a layer row
 
 The shipped row lives in `LayersPanel`. Rules any new row type must follow:
@@ -553,7 +580,7 @@ Use the glass recipe verbatim, `--radius-lg`, `--safe-* + --space-16` from the n
 
 ## 13. Known gaps
 
-Honest list of what is placeholder, missing, or inconsistent today.
+Honest list of what is missing or inconsistent today. Everything planned for Milestones 1–7 has shipped; what remains is polish and known limits.
 
 **Shipped in Milestone 3 (no longer gaps)**
 - The 2D pane is a real canvas renderer (`src/viewport2d/`): dot grid, 100 mm plate, symmetry axis, live parts with Cut Out hatching and Mirror twins, aligned handles, Front | Side views, Apple Pencil and multi-touch gestures.
@@ -569,26 +596,43 @@ Honest list of what is placeholder, missing, or inconsistent today.
 **Shipped in Milestone 6 (no longer gaps)**
 - Print Check with four checks, three one-tap fixes and 3D highlights; STL, 3MF, GLB and USDZ export with AR Quick Look; STL import by picker or drop; `.claypen.json` save and open with bundled meshes; the content-addressed `AssetStore` (IndexedDB, memory-only fallback).
 
+**Shipped in Milestone 7 (no longer gaps)**
+- **Local persistence.** Every toy autosaves to IndexedDB (debounced 900 ms, flushed on `pagehide`, `visibilitychange` and toy switches) with a 320 px thumbnail, and the last toy reopens on launch. The first toy is saved under a real id from the first second.
+- **My Toys** (`GalleryModal`) with thumbnails, the **Open** pill, inline **Rename**, **Duplicate**, a two-step **Delete**, **Open File**, and the five **Starter Presets**. The top-bar **My Toys** button is live (the last disabled placeholder is gone), reachable from Settings under 700 px.
+- **Inline project title** (44 px, Enter / blur commits, Escape cancels, empty restores).
+- **Versioned documents.** `migrateDocument` forward-migrates every saved toy and every `.claypen.json` (schema 1 today; unknown or missing fields are repaired, a newer schema is refused politely).
+- **Quick-Start guide** (`OnboardingModal`): three skippable steps, first-visit only, reopenable from Settings.
+- **Offline PWA.** `public/sw.js` caches the shell and the built bundle (relative URLs, so `/` and `/claypen/` both work); Settings shows a quiet offline note.
+- **Gap 4, the app icon, is resolved.** A clay-lump `icon-192.png`, `icon-512.png` and `apple-touch-icon.png` ship in `public/` and are pre-cached.
+- **Gap 7, type roles above 17 px, is half resolved.** `--text-lg` now titles Quick-Start steps; only `--text-xl` is unused.
+
 **Known limits from Milestone 6**
 - **Melt Floating Pieces measures on the main thread** with the box stand-in for imported models (the worker holds the real mesh). Scale to Fit is unaffected: it uses the worker's measurement.
 - **An imported STL lands at X = 0, Z = 0**, so it overlaps existing clay until moved; it is selected so Transform can place it straight away.
-- **Reopening a project replaces the document and clears undo**; there is no merge.
+- **Reopening a project replaces the document and clears undo**; there is no merge. (Since Milestone 7 the toy you left is kept in My Toys, so nothing is lost.)
 
-**Placeholders (by design, arriving later)**
+**Known limits from Milestone 7**
+- **Thumbnails need a visible 3D pane.** A thumbnail is captured from the live 3D canvas; while only the 2D pane is showing, a save keeps the previous picture, and a brand-new toy shows its plate drawing until the 3D pane has been on screen once.
+- **Imported meshes are not pruned.** Deleting a toy leaves its meshes in the content-addressed `AssetStore` (another toy may use them); there is no "free up space" control yet.
+- **A mesh missing from this device falls back to its box.** A toy that uses an imported model whose mesh was never saved here (an old file without bundled meshes) shows the model's bounding box until the mesh is imported again.
+- **First visit is online.** The service worker caches everything on the first load, so offline works from the second launch (or as soon as Settings says "Ready to work offline").
+- **Two tabs, one toy.** Two windows editing the same toy overwrite each other on save; the last write wins. There is no cross-tab merge.
+
+**Open polish items (none blocks a milestone)**
 1. **Layer Shelf drag has no edge auto-scroll.** Long shelves scroll by hand while dragging; Move Up / Move Down cover the gap.
 2. **Precision shows a folder child's numbers inside its folder**, not in world space, with a hint saying so.
-3. **Star and other sharp-tipped shapes can mesh a little rough** at 0.7 mm voxels (Surface Nets on sub-voxel tips). It is most visible under Glossy Toy.
-4. **App icon is missing, not just placeholder.** `index.html` and `manifest.webmanifest` both reference `/apple-touch-icon.png`; the file is not in `public/`. Needs a real clay-lump icon before any install test.
+3. **Star and other sharp-tipped shapes can mesh a little rough** at 0.7 mm voxels (Surface Nets on sub-voxel tips). It is most visible under Glossy Toy. Starter presets avoid sharp tips on purpose.
+
 **Tokens that are still weak or missing**
 5. **The switch thumb is the last unthemed shadow.** `0 1px 3px rgba(0,0,0,0.25)` in `SettingsModal` is identical in both themes and almost certainly too heavy on the light ground. Everything else now reads `--shadow-control`.
 6. **Letter-spacing.** Only one use (0.06em eyebrow), so a token is arguable — but adding a second uppercase label will copy the literal.
-7. **Type roles above 17 px.** `--text-lg` and `--text-xl` exist with no consumer. Decide whether a sheet title or a gallery hero uses them in M5/M7, or delete them.
-8. **Layout constants are not tokens.** 220 px minimum pane, 700 px breakpoint, 268 px panel, 48 px tool, 52 px bar, 1120 px bar max, `0.065` magnet zone, `0.018` lock, `0.22/0.65` sheet thresholds. They are correct and tested where they live, but a second surface that needs "panel width" will hardcode 268 again.
+7. **`--text-xl` has no consumer.** Use it for a future hero, or delete it.
+8. **Layout constants are not tokens.** 220 px minimum pane, 700 px breakpoint, 268 px panel, 48 px tool, 52 px bar, 1120 px bar max, `0.065` magnet zone, `0.018` lock, `0.22/0.65` sheet thresholds, 800 px gallery width, 140 px starter card. They are correct and tested where they live, but a second surface that needs "panel width" will hardcode 268 again.
 
 **Inconsistencies to resolve**
-9. **`--accent-text` on `--accent` is ~4.2:1 in dark.** White on `#D2703F` fails 4.5:1 for normal-size text; white on the light accent `#B85B2B` is ~4.6:1 and only just passes. No filled accent button ships yet (Export stayed a neutral glass row in M6) — the finish chip and picked-part pill use accent as a border over `--accent-soft` — but the first filled one must either use 600 weight at ≥ 17 px, darken the fill, or use dark text.
+9. **`--accent-text` on `--accent` is ~4.2:1 in dark.** White on `#D2703F` fails 4.5:1 for normal-size text; white on the light accent `#B85B2B` is ~4.6:1 and only just passes. Still no filled accent button ships (Quick-Start **Next** is a soft-fill button with primary text), so nothing is wrong today; the first filled one must either use 600 weight at ≥ 17 px, darken the fill, or use dark text.
 10. **Two icons hardcode `fill="var(--bg-app)"`** to knock out their knobs. Anywhere other than `--bg-app` — inside glass, over a pane — the knobs show as opaque blobs. Redraw them as strokes, or mask with the parent's actual background.
-11. **Chrome registration for clear-area centring is hardcoded.** `measureObstruction.ts` knows three selectors by name. Milestones 2–7 will add surfaces that need the same treatment; without a registry, each one is another branch.
-12. **No keyboard-inset handling.** `--safe-*` covers the home indicator but not the on-screen keyboard. The moment M3 adds a text field inside the Inspector or a rename in a sheet, iOS will push it under the keyboard. Needs `visualViewport` handling.
+11. **Chrome registration for clear-area centring is hardcoded.** `measureObstruction.ts` knows three selectors by name. Every floating surface needs its own branch; a registry would remove that.
+12. **No keyboard-inset handling.** `--safe-*` covers the home indicator but not the on-screen keyboard. The top-bar title field sits at the top, so it is safe, but an inline rename on a card near the bottom of a long My Toys list can end up under the keyboard until iOS scrolls it into view. Needs `visualViewport` handling.
 13. **Grid step is hardcoded at 24** in the 2D renderer, and grid dots do not scale with zoom. A real renderer will need a step that adapts; there is no token for it today.
 14. **Bottom sheet snap fractions are component constants** (`0/0.46/0.84`). A Layer Shelf with a taller header, or a brush settings sheet, will silently inherit these and sit at the wrong height.

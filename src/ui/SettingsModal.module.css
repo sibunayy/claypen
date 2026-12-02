@@ -23,6 +23,9 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-20);
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .header {
@@ -180,4 +183,28 @@
   .linkRow:hover {
     background: var(--surface-control-hover);
   }
+}
+
+/* A quiet footnote, not a control: where the toys live and whether offline is on. */
+.offlineNote {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-8);
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.offlineDot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+
+.offlineNote[data-status='ready'] .offlineDot {
+  background: var(--status-ok);
 }

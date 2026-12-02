@@ -9,12 +9,14 @@ import {
   type ViewMode,
 } from './splitMath';
 import {
+  loadOnboardingSeen,
   loadPencilDrawsFingersNavigate,
   loadReduceTransparencyOverride,
   loadSnapEnabled,
   loadSnapGridMm,
   loadSplitRatio,
   loadTheme,
+  saveOnboardingSeen,
   savePencilDrawsFingersNavigate,
   saveReduceTransparency,
   saveSnapEnabled,
@@ -155,6 +157,10 @@ export interface UIState {
   /** Export & Import sheet. */
   exportOpen: boolean;
   printStatus: PrintStatus;
+  /** My Toys gallery. */
+  galleryOpen: boolean;
+  /** Quick-Start guide (opens by itself on a first visit). */
+  onboardingOpen: boolean;
 
   setViewMode: (mode: ViewMode) => void;
   setCompactFocus: (focus: '2d' | '3d') => void;
@@ -191,6 +197,9 @@ export interface UIState {
   setPrintCheckOpen: (open: boolean) => void;
   setExportOpen: (open: boolean) => void;
   setPrintStatus: (status: PrintStatus) => void;
+  setGalleryOpen: (open: boolean) => void;
+  /** Opens or closes the Quick-Start guide; closing it (finish or skip) remembers it was seen. */
+  setOnboardingOpen: (open: boolean) => void;
   openContextPill: (nodeId: string, x: number, y: number) => void;
   closeContextPill: () => void;
   setRailContext: (context: RailContext) => void;
@@ -256,6 +265,8 @@ export const useUIStore = create<UIState>((set, get) => ({
   printCheckOpen: false,
   exportOpen: false,
   printStatus: 'unknown',
+  galleryOpen: false,
+  onboardingOpen: !loadOnboardingSeen(),
 
   setViewMode: (mode) =>
     set((state) => {
@@ -353,6 +364,11 @@ export const useUIStore = create<UIState>((set, get) => ({
   setPrintCheckOpen: (open) => set({ printCheckOpen: open }),
   setExportOpen: (open) => set({ exportOpen: open }),
   setPrintStatus: (status) => set((s) => (s.printStatus === status ? s : { printStatus: status })),
+  setGalleryOpen: (open) => set({ galleryOpen: open }),
+  setOnboardingOpen: (open) => {
+    if (!open) saveOnboardingSeen();
+    set({ onboardingOpen: open });
+  },
   openContextPill: (nodeId, x, y) => set({ contextPill: { nodeId, x, y } }),
   closeContextPill: () => set((s) => (s.contextPill === null ? s : { contextPill: null })),
   setRailContext: (context) => set((s) => (s.railContext === context ? s : { railContext: context })),

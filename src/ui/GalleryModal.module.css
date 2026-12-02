@@ -1,0 +1,456 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--safe-top) + var(--space-16)) calc(var(--safe-right) + var(--space-16))
+    calc(var(--safe-bottom) + var(--space-16)) calc(var(--safe-left) + var(--space-16));
+  background: var(--backdrop-scrim);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 800px;
+  max-height: 100%;
+  min-height: 0;
+  border-radius: var(--radius-lg);
+  background: var(--surface-glass-strong);
+  backdrop-filter: var(--backdrop-blur);
+  -webkit-backdrop-filter: var(--backdrop-blur);
+  border: 1px solid var(--hairline-raised);
+  box-shadow: var(--glass-inset), var(--shadow-modal);
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-12);
+  padding: var(--space-20) var(--space-20) var(--space-12);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.headerText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.subtitle {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin-right: -8px;
+}
+
+.pillBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: 44px;
+  padding: 0 var(--space-16);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-control);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-spring);
+}
+
+.closeBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-spring);
+}
+
+@media (hover: hover) {
+  .pillBtn:hover {
+    background: var(--surface-control-hover);
+  }
+
+  .closeBtn:hover {
+    background: var(--surface-control-hover);
+    color: var(--text-primary);
+  }
+}
+
+.pillBtn:active,
+.closeBtn:active {
+  background: var(--surface-control-active);
+}
+
+.fileInput {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-24);
+  min-height: 0;
+  padding: var(--space-16) var(--space-20) var(--space-20);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.empty {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+/* --- Starter presets ------------------------------------------------------------------------ */
+
+.presetStrip {
+  display: flex;
+  gap: var(--space-12);
+  margin: 0 calc(-1 * var(--space-20));
+  padding: 2px var(--space-20) var(--space-4);
+  list-style: none;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: var(--space-20);
+  scrollbar-width: none;
+}
+
+.presetStrip::-webkit-scrollbar {
+  display: none;
+}
+
+.presetItem {
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+}
+
+.presetCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-6);
+  width: 140px;
+  min-height: 148px;
+  padding: var(--space-12);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--surface-control);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-spring),
+    transform var(--duration-fast) var(--ease-spring);
+}
+
+@media (hover: hover) {
+  .presetCard:hover {
+    background: var(--surface-control-hover);
+  }
+}
+
+.presetCard:active {
+  background: var(--surface-control-active);
+  transform: scale(0.98);
+}
+
+.presetGlyph {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--tile-tint, var(--surface-control));
+}
+
+.presetName {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.presetTagline {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+/* --- Saved toys ----------------------------------------------------------------------------- */
+
+.toyGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: var(--space-12);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.toyCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  min-width: 0;
+  padding: var(--space-8);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--surface-control);
+}
+
+.toyCardActive {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.thumbButton {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 11;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: linear-gradient(165deg, var(--bg-studio-start), var(--bg-studio-end));
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.thumbImg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.plateArt {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.plateShadow {
+  fill: var(--clay-floor-shadow);
+}
+
+.plateBody {
+  fill: var(--surface-control-hover);
+  stroke: var(--hairline-raised);
+  stroke-width: 1.5;
+}
+
+.platePlus {
+  fill: none;
+  stroke: var(--text-tertiary);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.openPill {
+  position: absolute;
+  top: var(--space-8);
+  left: var(--space-8);
+  padding: 3px var(--space-12);
+  border-radius: var(--radius-pill);
+  background: var(--surface-opaque);
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.meta {
+  min-width: 0;
+  padding: 0 var(--space-4);
+}
+
+.titleBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 44px;
+  justify-content: center;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.toyTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.toyDate {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+/* 16px: anything smaller makes iOS Safari zoom the page when the field takes focus. */
+.renameInput {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0 var(--space-12);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-pill);
+  background: var(--surface-opaque);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  outline: none;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+}
+
+.actionBtn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 44px;
+  min-height: 52px;
+  padding: var(--space-4) 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-spring),
+    color var(--duration-fast) var(--ease-spring);
+}
+
+@media (hover: hover) {
+  .actionBtn:hover {
+    background: var(--surface-control-hover);
+    color: var(--text-primary);
+  }
+
+  .actionDelete:hover {
+    color: var(--cutout);
+  }
+}
+
+.actionBtn:active {
+  background: var(--surface-control-active);
+}
+
+/* "Delete?" sits above two equal buttons, so nothing ever crowds the card edge. */
+.confirmRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-6);
+  padding: 0 var(--space-4);
+}
+
+.confirmText {
+  grid-column: 1 / -1;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--cutout);
+}
+
+.confirmBtn {
+  min-width: 56px;
+  min-height: 44px;
+  padding: 0 var(--space-12);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-control);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.confirmDanger {
+  border-color: var(--cutout);
+  background: var(--cutout-soft);
+  color: var(--cutout);
+}
+
+@media (hover: hover) {
+  .confirmBtn:hover {
+    background: var(--surface-control-hover);
+  }
+
+  .confirmDanger:hover {
+    background: var(--cutout-soft);
+  }
+}
+
+@media (max-width: 480px) {
+  .toyGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .thumbButton {
+    aspect-ratio: 16 / 9;
+  }
+}
