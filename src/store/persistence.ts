@@ -1,0 +1,105 @@
+import { DEFAULT_SPLIT_RATIO, type ThemePreference } from './splitMath';
+
+const SPLIT_RATIO_KEY = 'claypen.splitRatio';
+const THEME_KEY = 'claypen.theme';
+const REDUCE_TRANSPARENCY_KEY = 'claypen.reduceTransparency';
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+function getDefaultStorage(): StorageLike | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    // Ignore storage access errors in restricted Safari contexts
+  }
+  return null;
+}
+
+export function loadSplitRatio(storage: StorageLike | null = getDefaultStorage()): number {
+  if (!storage) return DEFAULT_SPLIT_RATIO;
+  try {
+    const raw = storage.getItem(SPLIT_RATIO_KEY);
+    if (raw === null) return DEFAULT_SPLIT_RATIO;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed >= 1) {
+      return DEFAULT_SPLIT_RATIO;
+    }
+    return parsed;
+  } catch {
+    return DEFAULT_SPLIT_RATIO;
+  }
+}
+
+export function saveSplitRatio(
+  ratio: number,
+  storage: StorageLike | null = getDefaultStorage(),
+): void {
+  if (!storage || !Number.isFinite(ratio)) return;
+  try {
+    storage.setItem(SPLIT_RATIO_KEY, String(ratio));
+  } catch {
+    // Ignore quota/private mode errors
+  }
+}
+
+export function loadTheme(storage: StorageLike | null = getDefaultStorage()): ThemePreference {
+  if (!storage) return 'system';
+  try {
+    const raw = storage.getItem(THEME_KEY);
+    if (raw === 'system' || raw === 'light' || raw === 'dark') {
+      return raw;
+    }
+    return 'system';
+  } catch {
+    return 'system';
+  }
+}
+
+export function saveTheme(
+  theme: ThemePreference,
+  storage: StorageLike | null = getDefaultStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(THEME_KEY, theme);
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadReduceTransparencyOverride(
+  storage: StorageLike | null = getDefaultStorage(),
+): boolean | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(REDUCE_TRANSPARENCY_KEY);
+    if (raw === 'true') return true;
+    if (raw === 'false') return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function loadReduceTransparency(
+  storage: StorageLike | null = getDefaultStorage(),
+): boolean {
+  return loadReduceTransparencyOverride(storage) === true;
+}
+
+export function saveReduceTransparency(
+  value: boolean,
+  storage: StorageLike | null = getDefaultStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(REDUCE_TRANSPARENCY_KEY, value ? 'true' : 'false');
+  } catch {
+    // Ignore
+  }
+}

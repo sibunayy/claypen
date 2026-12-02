@@ -1,0 +1,17 @@
+.panel {
+  position: absolute;
+  top: calc(var(--safe-top) + 84px);
+  right: calc(var(--safe-right) + var(--space-16));
+  z-index: var(--z-chrome);
+  width: 268px;
+  max-height: calc(100% - var(--safe-top) - var(--safe-bottom) - 156px);
+  border-radius: var(--radius-lg);
+  background: var(--surface-glass);
+  backdrop-filter: var(--backdrop-blur);
+  -webkit-backdrop-filter: var(--backdrop-blur);
+  border: 1px solid var(--hairline-raised);
+  box-shadow: var(--glass-inset), var(--shadow-chrome);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}

@@ -1,0 +1,251 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useUIStore } from '../store/uiStore';
+import type { ViewMode } from '../store/splitMath';
+import {
+  IconExport,
+  IconGallery,
+  IconPanelRight,
+  IconPrintCheck,
+  IconRedo,
+  IconSettings,
+  IconUndo,
+} from './Icons';
+import styles from './TopBar.module.css';
+
+export function TopBar() {
+  const viewMode = useUIStore((s) => s.viewMode);
+  const compact = useUIStore((s) => s.compact);
+  const compactFocus = useUIStore((s) => s.compactFocus);
+  const projectTitle = useUIStore((s) => s.projectTitle);
+  const panelOpen = useUIStore((s) => s.panelOpen);
+  const bottomSheetSnap = useUIStore((s) => s.bottomSheetSnap);
+
+  const setViewMode = useUIStore((s) => s.setViewMode);
+  const setCompactFocus = useUIStore((s) => s.setCompactFocus);
+  const setProjectTitle = useUIStore((s) => s.setProjectTitle);
+  const togglePanel = useUIStore((s) => s.togglePanel);
+  const setBottomSheetSnap = useUIStore((s) => s.setBottomSheetSnap);
+  const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
+
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [draftTitle, setDraftTitle] = useState(projectTitle);
+  const titleInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (editingTitle) {
+      setDraftTitle(projectTitle);
+      titleInputRef.current?.focus();
+      titleInputRef.current?.select();
+    }
+  }, [editingTitle, projectTitle]);
+
+  const commitTitle = () => {
+    setProjectTitle(draftTitle);
+    setEditingTitle(false);
+  };
+
+  const handleTitleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      commitTitle();
+    } else if (e.key === 'Escape') {
+      setDraftTitle(projectTitle);
+      setEditingTitle(false);
+    }
+  };
+
+  const isPanelActive = compact ? bottomSheetSnap !== 'closed' : panelOpen;
+  const handleTogglePanel = () => {
+    if (compact) {
+      setBottomSheetSnap(bottomSheetSnap === 'closed' ? 'half' : 'closed');
+    } else {
+      togglePanel();
+    }
+  };
+
+  const modes: Array<{ id: ViewMode; label: string }> = [
+    { id: '2d', label: '2D' },
+    { id: 'split', label: 'Split' },
+    { id: '3d', label: '3D' },
+  ];
+
+  return (
+    <header className={styles.wrapper}>
+      <div className={styles.bar} role="toolbar" aria-label="Studio Controls" data-top-bar="true">
+        {/* Left cluster */}
+        <div className={styles.cluster}>
+          {!compact && (
+            <button
+              type="button"
+              className={`${styles.pillButton} ${styles.inactive}`}
+              aria-disabled="true"
+              tabIndex={-1}
+              title="My Toys (coming in Milestone 7)"
+            >
+              <IconGallery />
+              <span className={styles.buttonLabel}>My Toys</span>
+            </button>
+          )}
+
+          {editingTitle ? (
+            <input
+              ref={titleInputRef}
+              type="text"
+              className={styles.titleInput}
+              value={draftTitle}
+              onChange={(e) => setDraftTitle(e.target.value)}
+              onBlur={commitTitle}
+              onKeyDown={handleTitleKeyDown}
+              aria-label="Project title"
+              maxLength={48}
+            />
+          ) : (
+            <button
+              type="button"
+              className={styles.titleButton}
+              onClick={() => setEditingTitle(true)}
+              title="Rename project"
+              aria-label={`Project title: ${projectTitle}. Tap to rename.`}
+            >
+              <span className={styles.titleText}>{projectTitle}</span>
+            </button>
+          )}
+
+          {!compact && (
+            <div className={styles.iconGroup}>
+              <button
+                type="button"
+                className={`${styles.iconButton} ${styles.inactive}`}
+                aria-disabled="true"
+                aria-label="Undo"
+                tabIndex={-1}
+                title="Undo (coming in Milestone 3)"
+              >
+                <IconUndo />
+              </button>
+              <button
+                type="button"
+                className={`${styles.iconButton} ${styles.inactive}`}
+                aria-disabled="true"
+                aria-label="Redo"
+                tabIndex={-1}
+                title="Redo (coming in Milestone 3)"
+              >
+                <IconRedo />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Centre: 2D | Split | 3D segmented control (or 2D | 3D in compact mode) */}
+        <div
+          className={styles.segmented}
+          role="radiogroup"
+          aria-label="Viewport mode"
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            if (compact) {
+              setCompactFocus(compactFocus === '2d' ? '3d' : '2d');
+              return;
+            }
+            const idx = modes.findIndex((m) => m.id === viewMode);
+            const nextIdx =
+              e.key === 'ArrowRight'
+                ? (idx + 1) % modes.length
+                : (idx - 1 + modes.length) % modes.length;
+            const nextMode = modes[nextIdx];
+            if (nextMode) setViewMode(nextMode.id);
+          }}
+        >
+          {compact ? (
+            <>
+              <button
+                type="button"
+                role="radio"
+                className={`${styles.segmentBtn} ${compactFocus === '2d' ? styles.segmentActive : ''}`}
+                aria-checked={compactFocus === '2d'}
+                tabIndex={compactFocus === '2d' ? 0 : -1}
+                onClick={() => setCompactFocus('2d')}
+              >
+                2D
+              </button>
+              <button
+                type="button"
+                role="radio"
+                className={`${styles.segmentBtn} ${compactFocus === '3d' ? styles.segmentActive : ''}`}
+                aria-checked={compactFocus === '3d'}
+                tabIndex={compactFocus === '3d' ? 0 : -1}
+                onClick={() => setCompactFocus('3d')}
+              >
+                3D
+              </button>
+            </>
+          ) : (
+            modes.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                role="radio"
+                className={`${styles.segmentBtn} ${viewMode === m.id ? styles.segmentActive : ''}`}
+                aria-checked={viewMode === m.id}
+                tabIndex={viewMode === m.id ? 0 : -1}
+                onClick={() => setViewMode(m.id)}
+              >
+                {m.label}
+              </button>
+            ))
+          )}
+        </div>
+
+        {/* Right cluster */}
+        <div className={styles.cluster}>
+          {!compact && (
+            <>
+              <button
+                type="button"
+                className={`${styles.iconButton} ${styles.inactive}`}
+                aria-disabled="true"
+                aria-label="Print Check"
+                tabIndex={-1}
+                title="Print Check (coming in Milestone 6)"
+              >
+                <IconPrintCheck />
+              </button>
+              <button
+                type="button"
+                className={`${styles.iconButton} ${styles.inactive}`}
+                aria-disabled="true"
+                aria-label="Export or AR"
+                tabIndex={-1}
+                title="Export & AR (coming in Milestone 6)"
+              >
+                <IconExport />
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            className={`${styles.iconButton} ${isPanelActive ? styles.iconButtonActive : ''}`}
+            aria-pressed={isPanelActive}
+            aria-label={isPanelActive ? 'Hide Inspector' : 'Show Inspector'}
+            onClick={handleTogglePanel}
+            title="Inspector & Layers"
+          >
+            <IconPanelRight />
+          </button>
+
+          <button
+            type="button"
+            className={styles.iconButton}
+            aria-label="Settings and Theme"
+            onClick={() => setSettingsOpen(true)}
+            title="Settings & Theme"
+          >
+            <IconSettings />
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+}

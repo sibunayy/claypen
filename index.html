@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <meta name="apple-mobile-web-app-title" content="ClayPen" />
+    <meta
+      name="theme-color"
+      content="#F4F2EF"
+      media="(prefers-color-scheme: light)"
+    />
+    <meta
+      name="theme-color"
+      content="#0E0F11"
+      media="(prefers-color-scheme: dark)"
+    />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <title>ClayPen</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('claypen.theme');
+          document.documentElement.dataset.theme =
+            t === 'light' || t === 'dark' || t === 'system' ? t : 'system';
+          var rt = localStorage.getItem('claypen.reduceTransparency');
+          var sysRt =
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-reduced-transparency: reduce)').matches;
+          document.documentElement.dataset.reduceTransparency =
+            rt === 'true' || (rt === null && sysRt) ? 'true' : 'false';
+        } catch (e) {
+          document.documentElement.dataset.theme = 'system';
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,46 @@
+.sheet {
+  position: absolute;
+  left: var(--safe-left);
+  right: var(--safe-right);
+  bottom: 0;
+  z-index: var(--z-sheet);
+  padding-bottom: var(--safe-bottom);
+  border-top-left-radius: var(--radius-lg);
+  border-top-right-radius: var(--radius-lg);
+  background: var(--surface-glass-strong);
+  backdrop-filter: var(--backdrop-blur);
+  -webkit-backdrop-filter: var(--backdrop-blur);
+  border-top: 1px solid var(--hairline-raised);
+  box-shadow: var(--glass-inset), var(--shadow-modal);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: height var(--duration-normal) var(--ease-spring);
+}
+
+.dragging {
+  transition: none;
+}
+
+.handleZone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  flex-shrink: 0;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.handlePill {
+  width: 40px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--divider-grip);
+}
+
+.content {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}

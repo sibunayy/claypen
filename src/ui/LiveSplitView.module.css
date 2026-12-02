@@ -1,0 +1,187 @@
+.shell {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  height: 100svh;
+  height: 100dvh;
+  overflow: hidden;
+  background-color: var(--bg-app);
+}
+
+.splitArea {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.landscape {
+  flex-direction: row;
+}
+
+.portrait {
+  flex-direction: column;
+}
+
+.pane {
+  position: relative;
+  flex-grow: 0;
+  flex-shrink: 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  transition:
+    flex-basis var(--duration-normal) var(--ease-spring),
+    opacity var(--duration-fast) var(--ease-spring);
+}
+
+.isDragging .pane {
+  transition: none;
+}
+
+.paneHidden {
+  pointer-events: none;
+}
+
+/* Divider: >= 28px touch target, ~12px visual grip, cursor col/row-resize */
+.divider {
+  position: absolute;
+  z-index: var(--z-divider);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.dividerVertical {
+  top: 0;
+  bottom: 0;
+  width: 32px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+}
+
+.dividerHorizontal {
+  left: 0;
+  right: 0;
+  height: 32px;
+  transform: translateY(-50%);
+  cursor: row-resize;
+}
+
+.dividerLine {
+  position: absolute;
+  background-color: var(--divider-line);
+  transition: background-color var(--duration-fast) var(--ease-spring);
+}
+
+.dividerVertical .dividerLine {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.dividerHorizontal .dividerLine {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
+.dividerGrip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: var(--surface-glass);
+  backdrop-filter: var(--backdrop-blur);
+  -webkit-backdrop-filter: var(--backdrop-blur);
+  border: 1px solid var(--hairline-raised);
+  box-shadow: var(--glass-inset), var(--shadow-chrome);
+  transition:
+    transform var(--duration-fast) var(--ease-spring),
+    border-color var(--duration-fast) var(--ease-spring);
+}
+
+.dividerVertical .dividerGrip {
+  width: 12px;
+  height: 48px;
+}
+
+.dividerHorizontal .dividerGrip {
+  width: 48px;
+  height: 12px;
+}
+
+.gripBar {
+  border-radius: var(--radius-pill);
+  background-color: var(--divider-grip);
+  transition: background-color var(--duration-fast) var(--ease-spring);
+}
+
+.dividerVertical .gripBar {
+  width: 3px;
+  height: 22px;
+}
+
+.dividerHorizontal .gripBar {
+  width: 22px;
+  height: 3px;
+}
+
+@media (hover: hover) {
+  .divider:hover .dividerGrip {
+    transform: scale(1.08);
+    border-color: var(--accent);
+  }
+}
+
+.dividerDragging .dividerGrip,
+.dividerSnapped .dividerGrip {
+  border-color: var(--accent);
+  transform: scale(1.1);
+}
+
+.dividerDragging .gripBar,
+.dividerSnapped .gripBar {
+  background-color: var(--divider-grip-active);
+}
+
+.dividerDragging .dividerLine {
+  background-color: var(--accent);
+}
+
+.detentTicks {
+  position: absolute;
+  display: flex;
+  gap: 6px;
+  pointer-events: none;
+  padding: 4px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-glass);
+  border: 1px solid var(--hairline);
+}
+
+.dividerVertical .detentTicks {
+  bottom: calc(var(--safe-bottom) + var(--space-24));
+}
+
+.dividerHorizontal .detentTicks {
+  right: calc(var(--safe-right) + var(--space-24));
+}
+
+.detentDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+  transition: background-color var(--duration-fast) var(--ease-spring);
+}
+
+.detentDotActive {
+  background: var(--accent);
+  transform: scale(1.25);
+}

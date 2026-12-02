@@ -1,0 +1,19 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+dist-ssr/
+
+# tooling / scratch
+.impeccable/
+test-results/
+playwright-report/
+blob-report/
+coverage/
+
+# local / logs / OS
+*.local
+*.log
+.DS_Store
+Thumbs.db
