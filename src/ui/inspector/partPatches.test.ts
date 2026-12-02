@@ -53,7 +53,8 @@ describe('inspector patches', () => {
     const rot = transformComponentPatch(star, 'rotation', 2, 90);
     expect(rot.transform?.rotation[2]).toBeCloseTo(Math.PI / 2, 9);
     expect(transformComponentValue({ ...star, transform: rot.transform ?? star.transform }, 'rotation', 2)).toBeCloseTo(90, 9);
-    expect(transformComponentPatch(star, 'scale', 0, 0).transform?.scale[0]).toBe(0.05);
+    expect(transformComponentPatch(star, 'scale', 0, 0).transform?.scale[0]).toBe(0.15);
+    expect(transformComponentPatch(star, 'scale', 1, 99).transform?.scale[1]).toBe(5);
     const pos = transformComponentPatch(star, 'position', 1, 33.5);
     expect(pos.transform?.position).toEqual([3, 33.5, 0]);
     // untouched records keep identity

@@ -2,7 +2,8 @@ import { isParametricKind } from '../../core/document/document';
 import type { DocumentPart } from '../../core/document/types';
 import { useDocumentStore } from '../../store/documentStore';
 import { useUIStore } from '../../store/uiStore';
-import { ActionsSection, PrecisionSection } from './ActionsSection';
+import { ActionsSection } from './ActionsSection';
+import { PrecisionSection } from './PrecisionSection';
 import { ClaySection } from './ClaySection';
 import { ColourSection } from './ColourSection';
 import { KindSection } from './KindSection';
@@ -40,7 +41,7 @@ export function PartInspector({ part }: { part: DocumentPart }) {
       <ClaySection part={part} view={view} disabled={disabled} />
       <KindSection part={part} disabled={disabled} />
       <ActionsSection part={part} />
-      <PrecisionSection part={part} />
+      <PrecisionSection target={{ kind: 'part', part }} />
     </>
   );
 }

@@ -1,9 +1,19 @@
 // Document → worker-ready ScenePart[] compiler. Zero imports from three, react, or DOM APIs.
+//
+// Group transforms, inherited visibility and inherited mirroring are resolved HERE, so the 3D
+// SDF worker and the 2D sketch projector both receive plain world-space SceneParts.
 
 import type { PartOperation, ScenePart } from '../sdf/types';
-import type { ClayDocument, DocumentPart, PartGroup } from './types';
+import type { PartTransform } from '../sdf/types';
+import {
+  getHierarchyIndex,
+  isEffectivelyVisible,
+  isEffectivelyMirrored,
+} from './hierarchy';
+import type { ClayDocument, DocumentPart } from './types';
 
 interface CachedScene {
+  transform: PartTransform;
   mirrorX: boolean;
   operation: PartOperation;
   scene: ScenePart;
@@ -20,51 +30,56 @@ export function compiledOperation(part: DocumentPart): PartOperation {
   return part.operation;
 }
 
-function compilePart(part: DocumentPart, group: PartGroup | undefined): ScenePart {
-  const mirrorX = part.mirrorX || (group?.mirrorX ?? false);
-  const operation = compiledOperation(part);
+function compilePart(
+  part: DocumentPart,
+  transform: PartTransform,
+  mirrored: boolean,
+  operation: PartOperation,
+): ScenePart {
   const hit = sceneCache.get(part);
-  if (hit && hit.mirrorX === mirrorX && hit.operation === operation) return hit.scene;
+  if (
+    hit &&
+    hit.transform === transform &&
+    hit.mirrorX === mirrored &&
+    hit.operation === operation
+  ) {
+    return hit.scene;
+  }
 
   const scene: ScenePart = {
     id: part.id,
     shape: part.shape,
     params: part.params,
-    transform: part.transform,
+    transform,
     meltRadius: part.meltRadius,
     colour: part.colour,
     operation,
-    mirrorX,
+    mirrorX: mirrored,
     ...(part.flattenBaseY !== undefined ? { flattenBaseY: part.flattenBaseY } : {}),
   };
-  sceneCache.set(part, { mirrorX, operation, scene });
+  sceneCache.set(part, { transform, mirrorX: mirrored, operation, scene });
   return scene;
-}
-
-function groupMap(doc: ClayDocument): ReadonlyMap<string, PartGroup> {
-  return new Map(doc.groups.map((g) => [g.id, g]));
-}
-
-/** True when the part is rendered (own + group visibility). */
-export function isPartRendered(part: DocumentPart, groups: ReadonlyMap<string, PartGroup>): boolean {
-  if (!part.visible) return false;
-  if (part.groupId === null) return true;
-  const group = groups.get(part.groupId);
-  return group ? group.visible : true;
 }
 
 /**
  * Compiles the document into the flat `ScenePart[]` the geometry worker meshes:
- * hidden parts (own or group visibility) are dropped, group `mirrorX` is folded into each
- * member, and smile modes become add/subtract. Order is preserved (subtract applies to
- * everything above it).
+ * hidden parts (own or inherited group visibility) are dropped, every ancestor group transform
+ * is baked into the part's world transform, and inherited `mirrorX` is folded into each member.
+ * Order is preserved (subtract applies to everything above it).
  */
 export function documentToSceneParts(doc: ClayDocument): ScenePart[] {
-  const groups = groupMap(doc);
+  const index = getHierarchyIndex(doc);
   const out: ScenePart[] = [];
   for (const part of doc.parts) {
-    if (!isPartRendered(part, groups)) continue;
-    out.push(compilePart(part, part.groupId ? groups.get(part.groupId) : undefined));
+    if (!index.partVisible(part)) continue;
+    out.push(
+      compilePart(
+        part,
+        index.partTransform(part),
+        index.partMirrored(part),
+        compiledOperation(part),
+      ),
+    );
   }
   return out;
 }
@@ -79,9 +94,15 @@ export function getCutOutWireframeParts(
 ): ScenePart[] {
   if (selectedPartId === null) return [];
   const part = doc.parts.find((p) => p.id === selectedPartId);
-  if (!part || !part.visible) return [];
+  if (!part || !isEffectivelyVisible(doc, part.id)) return [];
   if (compiledOperation(part) !== 'subtract') return [];
-  const group = part.groupId ? doc.groups.find((g) => g.id === part.groupId) : undefined;
-  if (group && !group.visible) return [];
-  return [compilePart(part, group)];
+  const index = getHierarchyIndex(doc);
+  return [
+    compilePart(
+      part,
+      index.partTransform(part),
+      isEffectivelyMirrored(doc, part.id),
+      compiledOperation(part),
+    ),
+  ];
 }

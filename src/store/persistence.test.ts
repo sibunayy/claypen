@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   loadPencilDrawsFingersNavigate,
   loadReduceTransparency,
+  loadSnapEnabled,
+  loadSnapGridMm,
   loadSplitRatio,
   loadTheme,
   savePencilDrawsFingersNavigate,
   saveReduceTransparency,
+  saveSnapEnabled,
+  saveSnapGridMm,
   saveSplitRatio,
   saveTheme,
   type StorageLike,
@@ -59,5 +63,22 @@ describe('persistence', () => {
     expect(loadPencilDrawsFingersNavigate(storage)).toBe(false);
     savePencilDrawsFingersNavigate(true, storage);
     expect(loadPencilDrawsFingersNavigate(storage)).toBe(true);
+  });
+
+  it('persists snapping preferences (default on / 5 mm) with safe fallbacks', () => {
+    const storage = createMemoryStorage();
+    expect(loadSnapEnabled(storage)).toBe(true);
+    expect(loadSnapGridMm(storage)).toBe(5);
+
+    saveSnapEnabled(false, storage);
+    saveSnapGridMm(1, storage);
+    expect(loadSnapEnabled(storage)).toBe(false);
+    expect(loadSnapGridMm(storage)).toBe(1);
+
+    saveSnapGridMm(10, storage);
+    expect(loadSnapGridMm(storage)).toBe(10);
+
+    storage.setItem('claypen.snapGridMm', '3');
+    expect(loadSnapGridMm(storage)).toBe(5);
   });
 });

@@ -6,7 +6,7 @@ import { sampleShapeContour } from '../sdf/contour';
 import { EMPTY_PAINT_FIELD, type PaintFieldData } from '../sdf/paintField';
 import { EMPTY_SCULPT_FIELD, type SculptFieldData } from '../sdf/sculptTypes';
 import { DEFAULT_SCENE, type ParametricShapeKind, type ScenePart, type SmileMode } from '../sdf/types';
-import { SHAPE_LABELS } from './factories';
+import { IDENTITY_TRANSFORM, SHAPE_LABELS } from './factories';
 import { changedFields } from './valueEqual';
 import {
   DOCUMENT_VERSION,
@@ -303,6 +303,9 @@ export function createGroup(doc: ClayDocument, name?: string): { doc: ClayDocume
     locked: false,
     collapsed: false,
     mirrorX: false,
+    parentId: null,
+    order: doc.groups.length,
+    transform: IDENTITY_TRANSFORM,
   };
   return { doc: addGroup(doc, group), groupId: id };
 }
@@ -328,12 +331,22 @@ export function assignPartToGroup(doc: ClayDocument, partId: string, groupId: st
   return updatePart(doc, partId, { groupId });
 }
 
-/** Deletes a group and ungroups its members. */
+/**
+ * Raw delete of a group record: members are re-parented to the group's own parent WITHOUT
+ * compensating transforms. Use `ungroupNode` (groupOps.ts) when world positions must not jump.
+ */
 export function removeGroup(doc: ClayDocument, groupId: string): ClayDocument {
-  if (!doc.groups.some((g) => g.id === groupId)) return doc;
-  let next: ClayDocument = { ...doc, groups: doc.groups.filter((g) => g.id !== groupId) };
+  const group = doc.groups.find((g) => g.id === groupId);
+  if (!group) return doc;
+  const parentId = group.parentId;
+  let next: ClayDocument = {
+    ...doc,
+    groups: doc.groups
+      .filter((g) => g.id !== groupId)
+      .map((g) => (g.parentId === groupId ? { ...g, parentId } : g)),
+  };
   for (const p of doc.parts) {
-    if (p.groupId === groupId) next = updatePart(next, p.id, { groupId: null });
+    if (p.groupId === groupId) next = updatePart(next, p.id, { groupId: parentId });
   }
   return next;
 }

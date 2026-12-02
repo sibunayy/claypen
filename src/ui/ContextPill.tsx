@@ -1,11 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { compiledOperation } from '../core/document/toSceneParts';
 import { getPart } from '../core/document/document';
+import { getGroup, isEffectivelyLocked } from '../core/document/hierarchy';
 import { useDocumentStore } from '../store/documentStore';
 import { useUIStore } from '../store/uiStore';
 import {
   IconCutOut,
   IconDuplicate,
+  IconEye,
   IconEyeOff,
   IconFolder,
   IconMirrorX,
@@ -27,17 +29,19 @@ const EDGE_MARGIN = 12;
 const ANCHOR_GAP = 14;
 
 /**
- * Floating action pill opened by long-press (2D or 3D) or right-click on a part:
- * Duplicate, Group, Cut Out, Mirror, Hide, Delete. Dismisses on Escape or an outside tap.
+ * Floating action pill opened by long-press (2D or 3D) or right-click on a part, or long-press /
+ * right-click on a Layer Shelf row (parts AND groups): Duplicate, Group / Ungroup, Cut Out,
+ * Mirror, Hide / Show, Delete. Dismisses on Escape or an outside tap.
  */
 export function ContextPill() {
   const pill = useUIStore((s) => s.contextPill);
   const close = useUIStore((s) => s.closeContextPill);
-  const part = useDocumentStore((s) =>
-    pill ? getPart(s.history.present, pill.partId) : undefined,
-  );
+  const part = useDocumentStore((s) => (pill ? getPart(s.history.present, pill.nodeId) : undefined));
+  const group = useDocumentStore((s) => (pill ? getGroup(s.history.present, pill.nodeId) : undefined));
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+
+  const node = part ?? group;
 
   // Place above the press point (flip below when there is no room), clamped inside the viewport.
   useLayoutEffect(() => {
@@ -54,7 +58,7 @@ export function ContextPill() {
     if (top < EDGE_MARGIN) top = Math.min(vh - h - EDGE_MARGIN, pill.y + ANCHOR_GAP);
     const left = Math.min(Math.max(EDGE_MARGIN, pill.x - w / 2), Math.max(EDGE_MARGIN, vw - w - EDGE_MARGIN));
     setPos({ left, top: Math.max(EDGE_MARGIN, top) });
-  }, [pill, part]);
+  }, [pill, part, group]);
 
   useEffect(() => {
     if (!pill) return;
@@ -78,46 +82,64 @@ export function ContextPill() {
     };
   }, [pill, close]);
 
-  // The part vanished (deleted / undone): nothing left to act on.
+  // The node vanished (deleted / undone): nothing left to act on.
   useEffect(() => {
-    if (pill && !part) close();
-  }, [pill, part, close]);
+    if (pill && !node) close();
+  }, [pill, node, close]);
 
-  if (!pill || !part) return null;
+  if (!pill || !node) return null;
 
   const store = useDocumentStore.getState();
-  const id = part.id;
+  const id = node.id;
+  const isGroup = group !== undefined;
+  const locked = isEffectivelyLocked(useDocumentStore.getState().history.present, node.id);
+  const cut = part ? compiledOperation(part) === 'subtract' : false;
   const act = (fn: () => void) => () => {
-    store.selectPart(id);
+    store.selectNodes([id]);
     fn();
     close();
   };
+
   const actions: Action[] = [
     { id: 'duplicate', label: 'Duplicate', icon: <IconDuplicate />, run: act(() => store.duplicatePart(id)) },
-    {
-      id: 'group',
-      label: part.groupId ? 'Ungroup' : 'Group',
-      icon: <IconFolder />,
-      run: act(() => store.groupPart(id, part.groupId ? null : undefined)),
-    },
-    {
-      id: 'cutout',
-      label: 'Cut Out',
-      icon: <IconCutOut />,
-      pressed: compiledOperation(part) === 'subtract',
-      disabled: part.locked,
-      run: act(() => store.toggleCutOut(id)),
-    },
+    isGroup
+      ? { id: 'group', label: 'Ungroup', icon: <IconFolder />, run: act(() => store.ungroupSelection()) }
+      : part?.groupId
+        ? { id: 'group', label: 'Ungroup', icon: <IconFolder />, run: act(() => store.groupPart(id, null)) }
+        : { id: 'group', label: 'Group', icon: <IconFolder />, run: act(() => store.groupPart(id, undefined)) },
+    ...(isGroup
+      ? []
+      : [
+          {
+            id: 'cutout',
+            label: 'Cut Out',
+            icon: <IconCutOut />,
+            pressed: cut,
+            disabled: locked,
+            run: act(() => store.toggleCutOut(id)),
+          } satisfies Action,
+        ]),
     {
       id: 'mirror',
       label: 'Mirror',
       icon: <IconMirrorX />,
-      pressed: part.mirrorX,
-      disabled: part.locked,
+      pressed: node.mirrorX,
+      disabled: locked,
       run: act(() => store.toggleMirror(id)),
     },
-    { id: 'hide', label: 'Hide', icon: <IconEyeOff />, run: act(() => store.toggleVisible(id)) },
-    { id: 'delete', label: 'Delete', icon: <IconTrash />, run: act(() => store.deleteSelectedPart()) },
+    {
+      id: 'hide',
+      label: node.visible ? 'Hide' : 'Show',
+      icon: node.visible ? <IconEyeOff /> : <IconEye />,
+      run: act(() => store.toggleVisible(id)),
+    },
+    {
+      id: 'delete',
+      label: 'Delete',
+      icon: <IconTrash />,
+      disabled: locked,
+      run: act(() => store.deleteSelectedPart()),
+    },
   ];
 
   return (
@@ -125,7 +147,7 @@ export function ContextPill() {
       ref={ref}
       className={styles.pill}
       role="toolbar"
-      aria-label={`Actions for ${part.name}`}
+      aria-label={`Actions for ${node.name}`}
       data-testid="context-pill"
       style={{
         left: pos?.left ?? 0,

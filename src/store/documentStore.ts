@@ -5,19 +5,38 @@ import {
   convertParametricToFreehand,
   createGroup,
   createStarterDocument,
-  duplicatePart as duplicatePartInDoc,
   getPart,
   isParametricKind,
   nextPartId,
-  removePart,
   setFinish as setDocFinish,
   setPartCutOut,
   setTitle as setDocTitle,
+  updateGroup,
   updatePart,
 } from '../core/document/document';
-import { compiledOperation } from '../core/document/toSceneParts';
-import type { ClayDocument, DocumentPart, FinishId, PartPatch } from '../core/document/types';
 import {
+  applyWorldTransformDelta,
+  duplicateNodes,
+  groupNodes,
+  insertNodeAt,
+  removeNodes,
+  reparentNode as reparentNodeInDoc,
+  reorderSiblings,
+  ungroupNode,
+  type WorldTransformDelta,
+} from '../core/document/groupOps';
+import {
+  getGroup,
+  getNodeKind,
+  getSelectionCentroid,
+  getTopLevelSelection,
+  isEffectivelyLocked,
+} from '../core/document/hierarchy';
+import { compiledOperation } from '../core/document/toSceneParts';
+import type { ClayDocument, DocumentPart, FinishId, PartGroup, PartPatch } from '../core/document/types';
+import type { Vec3 } from '../core/geometry/transforms';
+import {
+  beginPreview,
   cancelPreview,
   commitPreview,
   createHistory,
@@ -79,7 +98,12 @@ export interface AddPartOptions {
 
 export interface DocumentStoreState extends StrokeSlice {
   history: HistoryState;
+  /** Primary (single-part) selection kept in sync for the Inspector / legacy UI. */
   selectedPartId: string | null;
+  /** Multi-selection of part + group ids (the source of truth for transforms). */
+  selectedIds: string[];
+  /** Live gizmo drag pivot (null outside a drag). */
+  transformPreview: { readonly pivot: Vec3 } | null;
   activeView2d: View2D;
   toolOptions: ToolOptions;
   toast: ToastState | null;
@@ -95,18 +119,40 @@ export interface DocumentStoreState extends StrokeSlice {
   cancelLiveEdit: () => void;
   deleteSelectedPart: () => void;
   duplicatePart: (id?: string) => void;
+  duplicateSelection: () => void;
   toggleCutOut: (id?: string) => void;
   toggleMirror: (id?: string) => void;
   toggleVisible: (id?: string) => void;
   toggleLocked: (id?: string) => void;
   /** `groupId` undefined → new group; string → assign to it; null → ungroup. */
   groupPart: (id?: string, groupId?: string | null) => void;
+  /** Renames a part or group (single undo step). */
+  renameNode: (id: string, name: string) => void;
+  /** Moves a part/group under `newParentId` at sibling `index` (single undo step). */
+  moveNode: (nodeId: string, newParentId: string | null, index: number) => void;
+  /** Collapses / expands a group row. UI-only: never writes an undo step. */
+  toggleGroupCollapsed: (id: string) => void;
+  /** Live preview of a group edit (opened/committed like `updatePartLive`). */
+  updateGroupLive: (id: string, patch: Partial<Omit<PartGroup, 'id'>>) => void;
   convertSelectedToFreehand: () => void;
   setFinish: (finish: FinishId) => void;
   setTitle: (title: string) => void;
   undo: () => void;
   redo: () => void;
   selectPart: (id: string | null) => void;
+  /** Replaces the whole multi-selection (unknown ids are dropped). */
+  selectNodes: (ids: readonly string[]) => void;
+  /** Cmd/Ctrl-click style additive selection. */
+  toggleNodeSelection: (id: string) => void;
+  groupSelection: () => void;
+  ungroupSelection: () => void;
+  reparentNode: (nodeId: string, newParentId: string | null, targetIndex?: number) => void;
+  reorderNodes: (parentId: string | null, orderedIds: readonly string[]) => void;
+  nudgeSelection: (dx: number, dy: number, dz: number) => void;
+  beginTransformPreview: (pivot?: Vec3) => Vec3 | null;
+  applyTransformPreview: (delta: WorldTransformDelta) => void;
+  commitTransformPreview: (label?: string) => void;
+  cancelTransformPreview: () => void;
   setActiveView2d: (view: View2D) => void;
   setToolOption: <K extends keyof ToolOptions>(key: K, value: ToolOptions[K]) => void;
   showToast: (message: string) => void;
@@ -133,23 +179,64 @@ export function selectSelectedPart(state: DocumentStoreState): DocumentPart | un
   return state.selectedPartId === null ? undefined : getPart(state.history.present, state.selectedPartId);
 }
 
-function validSelection(doc: ClayDocument, id: string | null): string | null {
-  return id !== null && doc.parts.some((p) => p.id === id) ? id : null;
+interface SyncedSelection {
+  selectedIds: string[];
+  selectedPartId: string | null;
+}
+
+/** Drops unknown ids and derives the single-part `selectedPartId` used by the Inspector. */
+function syncSelection(doc: ClayDocument, ids: readonly string[]): SyncedSelection {
+  const selectedIds: string[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (seen.has(id) || getNodeKind(doc, id) === null) continue;
+    seen.add(id);
+    selectedIds.push(id);
+  }
+  const solePart =
+    selectedIds.length === 1 && getNodeKind(doc, selectedIds[0] ?? '') === 'part'
+      ? selectedIds[0] ?? null
+      : null;
+  return { selectedIds, selectedPartId: solePart };
+}
+
+function sameSelection(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 export const useDocumentStore = create<DocumentStoreState>((set, get) => {
   const doc = (): ClayDocument => get().history.present;
   const resolveId = (id: string | undefined): string | null => id ?? get().selectedPartId;
+  const resolveSelectedIds = (): readonly string[] => {
+    const s = get();
+    return s.selectedIds.length > 0
+      ? s.selectedIds
+      : s.selectedPartId !== null
+        ? [s.selectedPartId]
+        : [];
+  };
 
   /** Applies an immediate edit as ONE undo step; no-op when nothing changed. */
-  const commitEdit = (next: ClayDocument, label: string, selection?: string | null): void => {
+  const commitEdit = (
+    next: ClayDocument,
+    label: string,
+    selection?: readonly string[] | null,
+  ): void => {
     const s = get();
     const history = pushChange(s.history, next, label);
-    if (history === s.history && selection === undefined) return;
-    set({
-      history,
-      selectedPartId: validSelection(history.present, selection === undefined ? s.selectedPartId : selection),
-    });
+    const wanted = selection === undefined ? s.selectedIds : (selection ?? []);
+    const synced = syncSelection(history.present, wanted);
+    if (
+      history === s.history &&
+      sameSelection(synced.selectedIds, s.selectedIds) &&
+      synced.selectedPartId === s.selectedPartId
+    ) {
+      return;
+    }
+    set({ history, selectedIds: synced.selectedIds, selectedPartId: synced.selectedPartId });
   };
 
   const editPart = (
@@ -164,10 +251,35 @@ export const useDocumentStore = create<DocumentStoreState>((set, get) => {
     commitEdit(build(doc(), part), label(part));
   };
 
+  /** Applies an edit to a part OR a group (single undo step), resolved by node id. */
+  const editNode = (
+    id: string | undefined,
+    buildPart: (d: ClayDocument, part: DocumentPart) => ClayDocument,
+    buildGroup: (d: ClayDocument, group: PartGroup) => ClayDocument,
+    labelPart: (part: DocumentPart) => string,
+    labelGroup: (group: PartGroup) => string,
+  ): void => {
+    const targetId = resolveId(id);
+    if (targetId === null) return;
+    const d = doc();
+    const kind = getNodeKind(d, targetId);
+    if (kind === 'part') {
+      const part = getPart(d, targetId);
+      if (!part) return;
+      commitEdit(buildPart(d, part), labelPart(part));
+    } else if (kind === 'group') {
+      const group = getGroup(d, targetId);
+      if (!group) return;
+      commitEdit(buildGroup(d, group), labelGroup(group));
+    }
+  };
+
   return {
     ...createStrokeSlice(set, get),
     history: createHistory(createStarterDocument()),
     selectedPartId: null,
+    selectedIds: [],
+    transformPreview: null,
     activeView2d: 'front',
     toolOptions: DEFAULT_TOOL_OPTIONS,
     toast: null,
@@ -183,7 +295,7 @@ export const useDocumentStore = create<DocumentStoreState>((set, get) => {
       commitEdit(
         addPartToDoc(d, final),
         options?.label ?? `Add ${final.name}`,
-        options?.select === false ? undefined : final.id,
+        options?.select === false ? undefined : [final.id],
       );
       return final.id;
     },
@@ -196,6 +308,7 @@ export const useDocumentStore = create<DocumentStoreState>((set, get) => {
         : part;
       set({
         history: updatePreview(s.history, addPartToDoc(d, final)),
+        selectedIds: [final.id],
         selectedPartId: final.id,
       });
       return final.id;
@@ -216,37 +329,56 @@ export const useDocumentStore = create<DocumentStoreState>((set, get) => {
       const s = get();
       const history = commitPreview(s.history, label ?? 'Edit');
       if (history === s.history) return;
-      set({ history, selectedPartId: validSelection(history.present, s.selectedPartId) });
+      const synced = syncSelection(history.present, s.selectedIds);
+      set({ history, ...synced });
     },
 
     cancelLiveEdit: () => {
       const s = get();
       if (s.history.previewBase === null) return;
       const history = cancelPreview(s.history);
-      set({ history, selectedPartId: validSelection(history.present, s.selectedPartId) });
+      const synced = syncSelection(history.present, s.selectedIds);
+      set({ history, ...synced });
     },
 
     deleteSelectedPart: () => {
       const s = get();
-      const id = s.selectedPartId;
-      if (id === null) return;
-      const part = getPart(s.history.present, id);
-      if (!part) return;
-      if (part.locked) {
-        get().showToast(`${part.name} is locked`);
+      const ids = resolveSelectedIds();
+      if (ids.length === 0) return;
+      const lockedId = ids.find((id) => isEffectivelyLocked(s.history.present, id));
+      if (lockedId !== undefined) {
+        const lockedNode = getPart(s.history.present, lockedId) ?? getGroup(s.history.present, lockedId);
+        get().showToast(`${lockedNode?.name ?? 'Selection'} is locked`);
         return;
       }
-      commitEdit(removePart(s.history.present, id), `Delete ${part.name}`, null);
+      const firstNode = getPart(s.history.present, ids[0] ?? '') ?? getGroup(s.history.present, ids[0] ?? '');
+      const label =
+        ids.length === 1 ? `Delete ${firstNode?.name ?? 'Selection'}` : `Delete ${ids.length} items`;
+      commitEdit(removeNodes(s.history.present, ids), label, []);
     },
 
     duplicatePart: (id) => {
-      const targetId = resolveId(id);
-      if (targetId === null) return;
-      const part = getPart(doc(), targetId);
-      if (!part) return;
-      const result = duplicatePartInDoc(doc(), targetId);
-      if (result.newId === null) return;
-      commitEdit(result.doc, `Duplicate ${part.name}`, result.newId);
+      const s = get();
+      const ids = id !== undefined ? [id] : resolveSelectedIds();
+      if (ids.length === 0) return;
+      const result = duplicateNodes(s.history.present, ids);
+      if (result.newIds.length === 0) return;
+      const first = getPart(s.history.present, ids[0] ?? '');
+      const label =
+        ids.length === 1 && first ? `Duplicate ${first.name}` : `Duplicate ${ids.length} items`;
+      commitEdit(result.doc, label, result.newIds);
+    },
+
+    duplicateSelection: () => {
+      const s = get();
+      const ids = resolveSelectedIds();
+      if (ids.length === 0) return;
+      const result = duplicateNodes(s.history.present, ids);
+      if (result.newIds.length === 0) return;
+      const first = getPart(s.history.present, ids[0] ?? '');
+      const label =
+        ids.length === 1 && first ? `Duplicate ${first.name}` : `Duplicate ${ids.length} items`;
+      commitEdit(result.doc, label, result.newIds);
     },
 
     toggleCutOut: (id) =>
@@ -257,27 +389,37 @@ export const useDocumentStore = create<DocumentStoreState>((set, get) => {
       ),
 
     toggleMirror: (id) =>
-      editPart(
+      editNode(
         id,
         (d, part) => updatePart(d, part.id, { mirrorX: !part.mirrorX }),
+        (d, group) => updateGroup(d, group.id, { mirrorX: !group.mirrorX }),
         (part) => (part.mirrorX ? `Unmirror ${part.name}` : `Mirror ${part.name}`),
+        (group) => (group.mirrorX ? `Unmirror ${group.name}` : `Mirror ${group.name}`),
       ),
 
     toggleVisible: (id) =>
-      editPart(
+      editNode(
         id,
         (d, part) => updatePart(d, part.id, { visible: !part.visible }),
+        (d, group) => updateGroup(d, group.id, { visible: !group.visible }),
         (part) => (part.visible ? `Hide ${part.name}` : `Show ${part.name}`),
+        (group) => (group.visible ? `Hide ${group.name}` : `Show ${group.name}`),
       ),
 
     toggleLocked: (id) =>
-      editPart(
+      editNode(
         id,
         (d, part) => updatePart(d, part.id, { locked: !part.locked }),
+        (d, group) => updateGroup(d, group.id, { locked: !group.locked }),
         (part) => (part.locked ? `Unlock ${part.name}` : `Lock ${part.name}`),
+        (group) => (group.locked ? `Unlock ${group.name}` : `Lock ${group.name}`),
       ),
 
-    groupPart: (id, groupId) =>
+    groupPart: (id, groupId) => {
+      if (id === undefined && groupId === undefined) {
+        get().groupSelection();
+        return;
+      }
       editPart(
         id,
         (d, part) => {
@@ -287,7 +429,170 @@ export const useDocumentStore = create<DocumentStoreState>((set, get) => {
           return assignPartToGroup(created.doc, part.id, created.groupId);
         },
         (part) => (groupId === null ? `Ungroup ${part.name}` : `Group ${part.name}`),
-      ),
+      );
+    },
+
+    selectNodes: (ids) => {
+      const s = get();
+      const synced = syncSelection(s.history.present, ids);
+      if (
+        sameSelection(synced.selectedIds, s.selectedIds) &&
+        synced.selectedPartId === s.selectedPartId
+      ) {
+        return;
+      }
+      set(synced);
+    },
+
+    toggleNodeSelection: (id) => {
+      const s = get();
+      if (getNodeKind(s.history.present, id) === null) return;
+      const has = s.selectedIds.includes(id);
+      get().selectNodes(has ? s.selectedIds.filter((x) => x !== id) : [...s.selectedIds, id]);
+    },
+
+    groupSelection: () => {
+      const s = get();
+      const ids = getTopLevelSelection(s.history.present, resolveSelectedIds());
+      if (ids.length === 0) return;
+      const result = groupNodes(s.history.present, ids);
+      if (result.groupId === null) return;
+      commitEdit(result.doc, `Group ${ids.length} items`, [result.groupId]);
+    },
+
+    ungroupSelection: () => {
+      const s = get();
+      const groups = resolveSelectedIds().filter(
+        (id) => getNodeKind(s.history.present, id) === 'group',
+      );
+      if (groups.length === 0) return;
+      let next = s.history.present;
+      const promoted: string[] = [];
+      for (const groupId of groups) {
+        for (const childId of getTopLevelSelection(next, [groupId])) {
+          const kind = getNodeKind(next, childId);
+          if (kind !== 'group') continue;
+          const children = next.groups
+            .filter((g) => g.parentId === childId)
+            .map((g) => g.id)
+            .concat(next.parts.filter((p) => p.groupId === childId).map((p) => p.id));
+          next = ungroupNode(next, childId);
+          promoted.push(...children);
+        }
+      }
+      if (next === s.history.present) return;
+      commitEdit(next, 'Ungroup', promoted);
+    },
+
+    reparentNode: (nodeId, newParentId, targetIndex) => {
+      const s = get();
+      const next = reparentNodeInDoc(s.history.present, nodeId, newParentId, targetIndex);
+      if (next === s.history.present) return;
+      commitEdit(next, 'Reparent', [nodeId]);
+    },
+
+    reorderNodes: (parentId, orderedIds) => {
+      const s = get();
+      const next = reorderSiblings(s.history.present, parentId, orderedIds);
+      if (next === s.history.present) return;
+      commitEdit(next, 'Reorder Layers');
+    },
+
+    renameNode: (id, name) => {
+      const s = get();
+      const trimmed = name.trim();
+      if (trimmed.length === 0) return;
+      const kind = getNodeKind(s.history.present, id);
+      if (kind === 'group') {
+        const group = getGroup(s.history.present, id);
+        if (!group || group.name === trimmed) return;
+        commitEdit(updateGroup(s.history.present, id, { name: trimmed }), 'Rename Group');
+      } else if (kind === 'part') {
+        const part = getPart(s.history.present, id);
+        if (!part || part.name === trimmed) return;
+        commitEdit(updatePart(s.history.present, id, { name: trimmed }), `Rename ${part.name}`);
+      }
+    },
+
+    moveNode: (nodeId, newParentId, index) => {
+      const s = get();
+      const next = insertNodeAt(s.history.present, nodeId, newParentId, index);
+      if (next === s.history.present) return;
+      commitEdit(next, 'Move', [nodeId]);
+    },
+
+    toggleGroupCollapsed: (id) => {
+      const s = get();
+      const group = getGroup(s.history.present, id);
+      if (!group) return;
+      const next = updateGroup(s.history.present, id, { collapsed: !group.collapsed });
+      if (next === s.history.present) return;
+      // UI-only state: swap `present` in place so no undo entry is created.
+      set({ history: { ...s.history, present: next } });
+    },
+
+    updateGroupLive: (id, patch) => {
+      const s = get();
+      const group = getGroup(s.history.present, id);
+      if (!group) return;
+      if (group.locked && !('locked' in patch)) return;
+      const next = updateGroup(s.history.present, id, patch);
+      if (next === s.history.present) return;
+      set({ history: updatePreview(s.history, next) });
+    },
+
+    nudgeSelection: (dx, dy, dz) => {
+      const s = get();
+      if (dx === 0 && dy === 0 && dz === 0) return;
+      const next = applyWorldTransformDelta(s.history.present, resolveSelectedIds(), {
+        kind: 'translate',
+        delta: [dx, dy, dz],
+      });
+      if (next === s.history.present) return;
+      commitEdit(next, 'Nudge');
+    },
+
+    beginTransformPreview: (pivot) => {
+      const s = get();
+      const ids = resolveSelectedIds();
+      if (ids.length === 0) return null;
+      const centre = pivot ?? getSelectionCentroid(s.history.present, ids) ?? [0, 0, 0];
+      set({
+        history: beginPreview(s.history),
+        transformPreview: { pivot: centre },
+      });
+      return centre;
+    },
+
+    applyTransformPreview: (delta) => {
+      const s = get();
+      const base = s.history.previewBase;
+      const preview = s.transformPreview;
+      if (!base || !preview) return;
+      const ids = resolveSelectedIds();
+      if (ids.length === 0) return;
+      const next = applyWorldTransformDelta(base, ids, delta, preview.pivot);
+      set({ history: updatePreview(s.history, next) });
+    },
+
+    commitTransformPreview: (label) => {
+      const s = get();
+      if (s.history.previewBase === null) return;
+      const history = commitPreview(s.history, label ?? 'Transform');
+      const synced = syncSelection(history.present, s.selectedIds);
+      set({ history, transformPreview: null, ...synced });
+    },
+
+    cancelTransformPreview: () => {
+      const s = get();
+      if (s.history.previewBase === null) {
+        if (s.transformPreview !== null) set({ transformPreview: null });
+        return;
+      }
+      const history = cancelPreview(s.history);
+      const synced = syncSelection(history.present, s.selectedIds);
+      set({ history, transformPreview: null, ...synced });
+    },
 
     convertSelectedToFreehand: () => {
       const s = get();
@@ -315,9 +620,11 @@ export const useDocumentStore = create<DocumentStoreState>((set, get) => {
     undo: () => {
       const s = get();
       const step = undoHistory(s.history);
+      const synced = syncSelection(step.state.present, s.selectedIds);
       set({
         history: step.state,
-        selectedPartId: validSelection(step.state.present, s.selectedPartId),
+        ...synced,
+        transformPreview: null,
         toast: makeToast(step.label ? `Undid ${step.label}` : 'Nothing to undo'),
       });
     },
@@ -325,14 +632,16 @@ export const useDocumentStore = create<DocumentStoreState>((set, get) => {
     redo: () => {
       const s = get();
       const step = redoHistory(s.history);
+      const synced = syncSelection(step.state.present, s.selectedIds);
       set({
         history: step.state,
-        selectedPartId: validSelection(step.state.present, s.selectedPartId),
+        ...synced,
+        transformPreview: null,
         toast: makeToast(step.label ? `Redid ${step.label}` : 'Nothing to redo'),
       });
     },
 
-    selectPart: (id) => set({ selectedPartId: validSelection(doc(), id) }),
+    selectPart: (id) => get().selectNodes(id === null ? [] : [id]),
     setActiveView2d: (view) => set({ activeView2d: view }),
     setToolOption: (key, value) =>
       set((s) => (s.toolOptions[key] === value ? s : { toolOptions: { ...s.toolOptions, [key]: value } })),
@@ -348,6 +657,8 @@ export const useDocumentStore = create<DocumentStoreState>((set, get) => {
       set({
         history: resetHistory(s.history, next ?? createStarterDocument()),
         selectedPartId: null,
+        selectedIds: [],
+        transformPreview: null,
         lastDirtyBounds: null,
       });
     },

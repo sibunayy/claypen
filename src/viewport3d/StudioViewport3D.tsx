@@ -3,9 +3,12 @@ import { getCutOutWireframeParts, documentToSceneParts } from '../core/document/
 import type { ScenePart } from '../core/sdf/types';
 import { useDocumentStore } from '../store/documentStore';
 import { useUIStore } from '../store/uiStore';
+import { CameraPills } from '../ui/CameraPills';
 import { measurePaneInsets, type PaneInsets } from '../ui/measureObstruction';
 import { SculptQuickBar } from '../ui/SculptQuickBar';
+import { TransformQuickBar } from '../ui/TransformQuickBar';
 import { StudioController } from './StudioController';
+import { registerStudioCommands } from './studioBus';
 import styles from './StudioViewport3D.module.css';
 
 /** Shallow identity comparison: the document compiler keeps ScenePart identity stable for untouched parts. */
@@ -32,6 +35,7 @@ export function StudioViewport3D() {
   const orientation = useUIStore((s) => s.orientation);
   const splitRatio = useUIStore((s) => s.splitRatio);
   const clayFinish = useUIStore((s) => s.clayFinish);
+  const cameraProjection = useUIStore((s) => s.cameraProjection);
 
   // Mount imperative WebGL2 StudioController after first paint so the warm-up
   // silhouette appears immediately without waiting for WebGL2 context creation.
@@ -41,6 +45,7 @@ export function StudioViewport3D() {
     if (!root || !canvas) return;
 
     let controller: StudioController | null = null;
+    let unregisterCommands: (() => void) | null = null;
     let cancelled = false;
 
     const timerId = window.setTimeout(() => {
@@ -75,6 +80,16 @@ export function StudioViewport3D() {
           },
         });
         controllerRef.current = controller;
+        unregisterCommands = registerStudioCommands({
+          frameAll: () => controller?.frameAll(),
+          frameSelected: () => controller?.frameSelected(),
+          setViewPreset: (preset) => controller?.setViewPreset(preset),
+          setProjectionMode: (mode) => controller?.setProjectionMode(mode),
+          toggleProjection: () => controller?.toggleProjection(),
+          setGizmoMode: (mode) => controller?.setGizmoMode(mode),
+          cancelTransform: () => controller?.cancelTransform(),
+        });
+        controller.setProjectionMode(useUIStore.getState().cameraProjection);
         controller.setInsets(measurePaneInsets(root));
         const state = useDocumentStore.getState();
         controller.setParts(documentToSceneParts(state.history.present), true, {
@@ -85,6 +100,7 @@ export function StudioViewport3D() {
         controller.setCutOutGhost(
           getCutOutWireframeParts(state.history.present, state.selectedPartId),
         );
+        controller.refreshGizmo();
       } catch {
         setBuildError("Couldn't start the 3D studio");
       }
@@ -93,6 +109,7 @@ export function StudioViewport3D() {
     return () => {
       cancelled = true;
       window.clearTimeout(timerId);
+      unregisterCommands?.();
       controller?.dispose();
       controllerRef.current = null;
     };
@@ -108,6 +125,7 @@ export function StudioViewport3D() {
     let lastPatchSeq = initial.meshPatchSeq;
     let lastGhost: readonly ScenePart[] = [];
     let lastSelected: string | null = null;
+    let lastSelectedIds: readonly string[] = initial.selectedIds;
     let lastFinish = initial.history.present.finish;
 
     return useDocumentStore.subscribe((state) => {
@@ -149,6 +167,10 @@ export function StudioViewport3D() {
         lastSelected = state.selectedPartId;
         controller.setPickedPartId(lastSelected);
       }
+      if (state.selectedIds !== lastSelectedIds) {
+        lastSelectedIds = state.selectedIds;
+        controller.refreshGizmo();
+      }
 
       const ghost = getCutOutWireframeParts(doc, state.selectedPartId);
       if (!sameParts(ghost, lastGhost)) {
@@ -159,6 +181,26 @@ export function StudioViewport3D() {
       if (doc.finish !== lastFinish) {
         lastFinish = doc.finish;
         controller.setFinish(doc.finish);
+      }
+    });
+  }, []);
+
+  // Tool / gizmo / projection changes are imperative too: no canvas re-render.
+  useEffect(() => {
+    let lastTool = useUIStore.getState().activeTool3D;
+    let lastMode = useUIStore.getState().gizmoMode;
+    let lastProjection = useUIStore.getState().cameraProjection;
+    return useUIStore.subscribe((state) => {
+      const controller = controllerRef.current;
+      if (!controller) return;
+      if (state.activeTool3D !== lastTool || state.gizmoMode !== lastMode) {
+        lastTool = state.activeTool3D;
+        lastMode = state.gizmoMode;
+        controller.refreshGizmo();
+      }
+      if (state.cameraProjection !== lastProjection) {
+        lastProjection = state.cameraProjection;
+        controller.setProjectionMode(state.cameraProjection);
       }
     });
   }, []);
@@ -260,8 +302,13 @@ export function StudioViewport3D() {
           </button>
         </div>
       )}
+
+      <CameraPills />
+      <TransformQuickBar paneRef={rootRef} />
       <SculptQuickBar paneRef={rootRef} />
-      <div className={`${styles.viewCaption} tabular-nums`}>3D Studio · Perspective</div>
+      <div className={`${styles.viewCaption} tabular-nums`}>
+        3D Studio · {cameraProjection === 'orthographic' ? 'Orthographic' : 'Perspective'}
+      </div>
     </div>
   );
 }

@@ -365,6 +365,75 @@ export function IconChevronDown(props: IconProps) {
   );
 }
 
+export function IconKeyboard(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <rect x="3" y="6" width="18" height="12" rx="2.5" />
+      <path d="M6.5 10.5h.01M10 10.5h.01M13.5 10.5h.01M17 10.5h.01" />
+      <path d="M7 14.5h10" />
+    </svg>
+  );
+}
+
+export function IconMultiSelect(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M4 6.5 6 8.5 9 5" />
+      <path d="M12 7h8" />
+      <path d="m4 14 2 2 3-3.5" />
+      <path d="M12 14.5h8" />
+    </svg>
+  );
+}
+
+export function IconUngroup(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z" />
+      <path d="M9 12.5h6" />
+      <path d="m11 10.5-2 2 2 2M13 10.5l2 2-2 2" />
+    </svg>
+  );
+}
+
+export function IconArrowUp(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M12 19V5" />
+      <path d="m6 11 6-6 6 6" />
+    </svg>
+  );
+}
+
+export function IconArrowDown(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M12 5v14" />
+      <path d="m6 13 6 6 6-6" />
+    </svg>
+  );
+}
+
+export function IconUnnest(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M20 12H9" />
+      <path d="m13 7.5-4.5 4.5L13 16.5" />
+      <path d="M4 5v14" />
+    </svg>
+  );
+}
+
+export function IconMagnet(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M7 4.5v7.5a5 5 0 0 0 10 0V4.5" />
+      <path d="M7 4.5h3.5v7a1.5 1.5 0 0 0 3 0v-7H17" />
+      <path d="M8.5 9h.01M15.5 9h.01" />
+    </svg>
+  );
+}
+
 export function IconSliders(props: IconProps) {
   return (
     <svg {...baseProps} {...props}>

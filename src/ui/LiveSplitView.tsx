@@ -11,12 +11,14 @@ import {
 import { tryDeleteSelectedVertex } from '../viewport2d/sketchBus';
 import { SketchViewport2D } from '../viewport2d/SketchViewport2D';
 import { StudioViewport3D } from '../viewport3d/StudioViewport3D';
+import { studioBus } from '../viewport3d/studioBus';
 import { TopBar } from './TopBar';
 import { ToolRail } from './ToolRail';
 import { RightPanel } from './RightPanel';
 import { BottomSheet } from './BottomSheet';
 import { ContextPill } from './ContextPill';
 import { SettingsModal } from './SettingsModal';
+import { ShortcutsModal } from './ShortcutsModal';
 import { ToastPill } from './ToastPill';
 import styles from './LiveSplitView.module.css';
 
@@ -29,6 +31,7 @@ export function LiveSplitView() {
   const theme = useUIStore((s) => s.theme);
   const reduceTransparency = useUIStore((s) => s.reduceTransparency);
   const settingsOpen = useUIStore((s) => s.settingsOpen);
+  const shortcutsOpen = useUIStore((s) => s.shortcutsOpen);
 
   const setViewMode = useUIStore((s) => s.setViewMode);
   const setCompactFocus = useUIStore((s) => s.setCompactFocus);
@@ -100,7 +103,7 @@ export function LiveSplitView() {
   // Delete / Backspace remove, Escape deselect.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (settingsOpen) return;
+      if (settingsOpen || shortcutsOpen) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -122,10 +125,29 @@ export function LiveSplitView() {
         } else if (key === 'y' && e.ctrlKey) {
           e.preventDefault();
           doc.redo();
+        } else if (key === 'd') {
+          e.preventDefault();
+          doc.duplicateSelection();
+          doc.showToast('Duplicated selection');
+        } else if (key === 'g') {
+          e.preventDefault();
+          if (e.shiftKey) {
+            doc.ungroupSelection();
+            doc.showToast('Ungrouped');
+          } else {
+            doc.groupSelection();
+            doc.showToast('Grouped');
+          }
         }
         return;
       }
       if (e.altKey) return;
+
+      if (e.key === '?') {
+        e.preventDefault();
+        useUIStore.getState().toggleShortcutsOpen();
+        return;
+      }
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
@@ -133,9 +155,53 @@ export function LiveSplitView() {
         return;
       }
       if (e.key === 'Escape') {
+        studioBus.cancelTransform();
         const ui = useUIStore.getState();
         if (ui.contextPill) ui.closeContextPill();
         else useDocumentStore.getState().selectPart(null);
+        return;
+      }
+
+      // O toggles orthographic ↔ perspective; S or G toggles magnetic snapping.
+      if (e.key === 'o' || e.key === 'O') {
+        e.preventDefault();
+        const nextProjection =
+          useUIStore.getState().cameraProjection === 'perspective' ? 'orthographic' : 'perspective';
+        studioBus.setProjectionMode(nextProjection);
+        useUIStore.getState().setCameraProjection(nextProjection);
+        useDocumentStore
+          .getState()
+          .showToast(nextProjection === 'orthographic' ? 'Orthographic view' : 'Perspective view');
+        return;
+      }
+      if (e.key === 's' || e.key === 'S' || e.key === 'g' || e.key === 'G') {
+        e.preventDefault();
+        useUIStore.getState().toggleSnapEnabled();
+        const on = useUIStore.getState().snapEnabled;
+        useDocumentStore.getState().showToast(on ? 'Snapping on' : 'Snapping off');
+        return;
+      }
+
+      // Arrow keys nudge 1 mm (Shift = 5 mm). In the Side view the horizontal axis is Z.
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        const step = e.shiftKey ? 5 : 1;
+        const side = useDocumentStore.getState().activeView2d === 'side';
+        let dx = 0;
+        let dy = 0;
+        let dz = 0;
+        if (e.key === 'ArrowLeft') {
+          if (side) dz = -step;
+          else dx = -step;
+        } else if (e.key === 'ArrowRight') {
+          if (side) dz = step;
+          else dx = step;
+        } else if (e.key === 'ArrowUp') {
+          dy = step;
+        } else {
+          dy = -step;
+        }
+        e.preventDefault();
+        useDocumentStore.getState().nudgeSelection(dx, dy, dz);
         return;
       }
 
@@ -169,7 +235,7 @@ export function LiveSplitView() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [compact, settingsOpen, setCompactFocus, setViewMode]);
+  }, [compact, settingsOpen, shortcutsOpen, setCompactFocus, setViewMode]);
 
   const isPortrait = orientation === 'portrait';
   const axisSize = isPortrait ? containerExtent.h : containerExtent.w;
@@ -285,6 +351,7 @@ export function LiveSplitView() {
       <RightPanel />
       <BottomSheet />
       <SettingsModal />
+      <ShortcutsModal />
       <ToastPill />
       <ContextPill />
 

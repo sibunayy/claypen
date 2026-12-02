@@ -39,9 +39,14 @@ export interface RouterHost {
   openPartMenuAt(clientX: number, clientY: number): boolean;
   showHover(clientX: number, clientY: number, tool: BrushToolId): void;
   hideHover(): void;
+  /** Highest-priority transform gizmo hooks (only wired when the Transform tool is active). */
+  gizmoHitTest?(clientX: number, clientY: number): boolean;
+  gizmoDragStart?(clientX: number, clientY: number): boolean;
+  gizmoDragMove?(clientX: number, clientY: number): void;
+  gizmoDragEnd?(commit: boolean): void;
 }
 
-type Mode = 'none' | 'orbit' | 'stroke' | 'gesture';
+type Mode = 'none' | 'orbit' | 'stroke' | 'gesture' | 'gizmo';
 
 interface Tracked {
   readonly id: number;
@@ -123,6 +128,7 @@ export class PointerRouter {
   /** Abandons any in-flight interaction (context lost, Escape, tool change). */
   cancelAll(): void {
     this.clearLongPress();
+    if (this.mode === 'gizmo') this.host.gizmoDragEnd?.(false);
     if (this.sculpt.active) this.sculpt.cancel();
     for (const id of Array.from(this.pointers.keys())) this.releaseCapture(id);
     this.pointers.clear();
@@ -205,7 +211,11 @@ export class PointerRouter {
     if (this.session) this.session.maxPointers = Math.max(this.session.maxPointers, this.pointers.size);
     this.clearLongPress();
     this.tapCandidate = false;
-    if (this.mode === 'stroke') {
+    if (this.mode === 'gizmo') {
+      // A second finger cancels the gizmo drag (leaving the object where it was).
+      this.host.gizmoDragEnd?.(false);
+      this.mode = 'none';
+    } else if (this.mode === 'stroke') {
       // 120 ms accidental-stroke rule: a second finger right after a touch stroke began rolls it back.
       if (this.sculpt.startedWith === 'touch' && t - this.sculpt.startedAt <= ACCIDENT_CANCEL_MS) {
         this.sculpt.cancel();
@@ -222,6 +232,15 @@ export class PointerRouter {
     this.host.stopInertia();
     this.longPressFired = false;
     const brush = readActiveBrush();
+
+    // Transform gizmo wins over every other interaction. Empty background still orbits.
+    if (this.host.gizmoDragStart?.(e.clientX, e.clientY)) {
+      this.mode = 'gizmo';
+      this.tapCandidate = false;
+      this.clearLongPress();
+      this.host.hideHover();
+      return;
+    }
 
     if (brush && !this.fingersNavigate(type)) {
       if (this.sculpt.begin(brush, toSample(e, type))) {
@@ -283,6 +302,11 @@ export class PointerRouter {
       return;
     }
 
+    if (this.mode === 'gizmo') {
+      this.host.gizmoDragMove?.(e.clientX, e.clientY);
+      return;
+    }
+
     if (this.mode === 'stroke') {
       this.sculpt.move(this.samplesOf(e, type));
       return;
@@ -324,6 +348,13 @@ export class PointerRouter {
     this.pointers.delete(e.pointerId);
     this.clearLongPress();
 
+    if (this.mode === 'gizmo') {
+      this.host.gizmoDragEnd?.(true);
+      this.mode = 'none';
+      this.session = null;
+      return;
+    }
+
     if (this.mode === 'stroke') {
       this.sculpt.end();
       this.mode = 'none';
@@ -351,7 +382,8 @@ export class PointerRouter {
     this.releaseCapture(e.pointerId);
     this.pointers.delete(e.pointerId);
     this.clearLongPress();
-    if (this.mode === 'stroke') this.sculpt.cancel();
+    if (this.mode === 'gizmo') this.host.gizmoDragEnd?.(false);
+    else if (this.mode === 'stroke') this.sculpt.cancel();
     this.tapCandidate = false;
     if (this.pointers.size === 0) {
       this.mode = 'none';

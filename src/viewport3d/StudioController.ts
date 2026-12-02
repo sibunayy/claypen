@@ -5,16 +5,43 @@ import {
   FINAL_VOXEL_SIZE,
 } from '../core/mesher/surfaceNets';
 import type { AABB } from '../core/sdf/aabb';
-import { computeSceneBounds } from '../core/sdf/evaluate';
+import { computeSceneBounds, type WorldBounds } from '../core/sdf/bounds';
+import {
+  getPartWorldBounds,
+  getSelectionCentroid,
+  getSelectionDescendants,
+  getSelectionWorldBounds,
+  getTransformableSelection,
+  isEffectivelyVisible,
+} from '../core/document/hierarchy';
 import { EMPTY_PAINT_FIELD, type PaintFieldData } from '../core/sdf/paintField';
 import { EMPTY_SCULPT_FIELD, type SculptFieldData } from '../core/sdf/sculptTypes';
 import type { ScenePart } from '../core/sdf/types';
 import type { Vec3 } from '../core/geometry/transforms';
 import { FINISH_PRESETS, srgbToLinear, finishColour } from '../store/finishes';
-import type { ClayFinishId } from '../store/uiStore';
+import { useDocumentStore } from '../store/documentStore';
+import {
+  isGizmoTool3D,
+  useUIStore,
+  type CameraProjection,
+  type ClayFinishId,
+  type GizmoMode,
+} from '../store/uiStore';
 import type { ChunksResponse, TransferredChunk } from '../worker/protocol';
 import { GeometryScheduler } from '../worker/scheduler';
+import {
+  CAMERA_EASE_MS,
+  CAMERA_FOV_DEG,
+  VIEW_PRESET_POSES,
+  clampPhi,
+  easeInOutCubic,
+  halfHeightForDistance,
+  setOrthographicFrustum,
+  shortestAngleDelta,
+  type ViewPreset,
+} from './cameraPresets';
 import { buildGhostGroup, disposeGhostGroup } from './cutOutGhost';
+import { Gizmo3D, type GizmoHost } from './gizmo3d';
 import { applyFinishToMaterial, createClayMaterial } from './materials';
 import { HoverRing } from './hoverRing';
 import { PointerRouter, type RouterHost } from './pointerRouter';
@@ -27,6 +54,7 @@ import {
   type StrokeHost,
   type SurfaceHit,
 } from './sculptInput';
+import { SnapGuides3D } from './snapGuides3d';
 
 /** Pause after a stroke ends before the crisp (0.7 mm) rebuild heals chunk borders. */
 const FINALIZE_DEBOUNCE_MS = 60;
@@ -74,9 +102,16 @@ interface ClayPenDebugHandle {
   timings: StudioTimings;
 }
 
+interface ClayPenStudioDebug {
+  toClient: (world: readonly [number, number, number]) => [number, number];
+  gizmoPivot: () => readonly [number, number, number] | null;
+  projection: () => CameraProjection;
+}
+
 declare global {
   interface Window {
     __claypenDebug?: ClayPenDebugHandle;
+    __claypenStudio?: ClayPenStudioDebug;
   }
 }
 
@@ -107,7 +142,10 @@ export class StudioController {
 
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
-  private camera: THREE.PerspectiveCamera;
+  private readonly perspectiveCamera: THREE.PerspectiveCamera;
+  private readonly orthoCamera: THREE.OrthographicCamera;
+  private projectionMode: CameraProjection = 'perspective';
+  private readonly fovDeg = CAMERA_FOV_DEG;
   private clayGroup: THREE.Group;
   private material: THREE.MeshPhysicalMaterial;
   private keyLight: THREE.DirectionalLight;
@@ -138,6 +176,10 @@ export class StudioController {
   private readonly sculpt: SculptInput;
   private readonly input: PointerRouter;
   private ring: HoverRing | null = null;
+  private snapGuides: SnapGuides3D | null = null;
+  private gizmo: Gizmo3D | null = null;
+  private gizmoIds: readonly string[] = [];
+  private gizmoPivotWorld: Vec3 | null = null;
   private pickList: THREE.Mesh[] | null = null;
   private finalizeTimer: number | null = null;
   /** Voxel size of the latest requested full build — patches MUST use the same grid. */
@@ -169,6 +211,56 @@ export class StudioController {
     openPartMenuAt: (x, y) => this.openPartMenuAt(x, y),
     showHover: (x, y, tool) => this.showHover(x, y, tool),
     hideHover: () => this.hideHover(),
+    gizmoHitTest: (x, y) =>
+      this.gizmo?.hitTest(x, y, this.camera, this.canvas.getBoundingClientRect()) ?? false,
+    gizmoDragStart: (x, y) =>
+      this.gizmo?.beginDrag(x, y, this.camera, this.canvas.getBoundingClientRect()) ?? false,
+    gizmoDragMove: (x, y) =>
+      this.gizmo?.updateDrag(x, y, this.camera, this.canvas.getBoundingClientRect()),
+    gizmoDragEnd: (commit) => {
+      this.gizmo?.endDrag(commit);
+      this.snapGuides?.clear();
+    },
+  };
+
+  private readonly gizmoHost: GizmoHost = {
+    selectionBounds: () => {
+      const doc = useDocumentStore.getState().history.present;
+      return getSelectionWorldBounds(doc, this.gizmoIds);
+    },
+    siblingBounds: () => {
+      const doc = useDocumentStore.getState().history.present;
+      const inside = new Set(getSelectionDescendants(doc, this.gizmoIds));
+      const out: WorldBounds[] = [];
+      for (const part of doc.parts) {
+        if (inside.has(part.id) || !isEffectivelyVisible(doc, part.id)) continue;
+        out.push(getPartWorldBounds(doc, part));
+      }
+      return out;
+    },
+    snapEnabled: () => useUIStore.getState().snapEnabled,
+    gridMm: () => useUIStore.getState().snapGridMm,
+    onBegin: () => {
+      useDocumentStore.getState().beginTransformPreview();
+    },
+    onChange: (delta, guides) => {
+      useDocumentStore.getState().applyTransformPreview(delta);
+      this.snapGuides?.show(guides);
+      this.invalidate();
+    },
+    onCommit: () => {
+      useDocumentStore.getState().commitTransformPreview('Transform');
+      this.snapGuides?.clear();
+      this.refreshGizmo();
+      this.invalidate();
+    },
+    onCancel: () => {
+      useDocumentStore.getState().cancelTransformPreview();
+      this.snapGuides?.clear();
+      this.refreshGizmo();
+      this.invalidate();
+    },
+    requestRender: () => this.invalidate(),
   };
 
   private width = 600;
@@ -191,6 +283,13 @@ export class StudioController {
   private resizeObserver: ResizeObserver;
   private dprMediaQuery: MediaQueryList | null = null;
   private settleTimer: number | null = null;
+  private cameraAnim: {
+    readonly startTheta: number;
+    readonly startPhi: number;
+    readonly targetTheta: number;
+    readonly targetPhi: number;
+    readonly startedAt: number;
+  } | null = null;
 
   constructor(options: StudioControllerOptions) {
     this.canvas = options.canvas;
@@ -224,7 +323,10 @@ export class StudioController {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(36, 1, 1, 2000);
+    this.perspectiveCamera = new THREE.PerspectiveCamera(this.fovDeg, 1, 1, 2000);
+    this.orthoCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, -4000, 4000);
+    this.perspectiveCamera.position.set(0, 30, 120);
+    this.orthoCamera.position.copy(this.perspectiveCamera.position);
 
     this.clayGroup = new THREE.Group();
     this.scene.add(this.clayGroup);
@@ -299,12 +401,21 @@ export class StudioController {
     this.resize(rect.width, rect.height);
 
     this.ring = new HoverRing(this.scene);
+    this.snapGuides = new SnapGuides3D(this.scene);
+    this.gizmo = new Gizmo3D(this.scene, this.gizmoHost);
     this.sculpt = new SculptInput(this.strokeHost);
     this.input = new PointerRouter(this.canvas, this.routerHost, this.sculpt);
 
     this.bindEvents();
     this.bindDprListener();
     this.exposeDevDebug();
+    this.exposeStudioDebug();
+    this.refreshGizmo();
+  }
+
+  /** Camera currently driving rendering / raycasts. */
+  private get camera(): THREE.Camera {
+    return this.projectionMode === 'orthographic' ? this.orthoCamera : this.perspectiveCamera;
   }
 
   private buildContactTexture(): THREE.CanvasTexture {
@@ -423,6 +534,22 @@ export class StudioController {
       loseContext: () => ext?.loseContext(),
       restoreContext: () => ext?.restoreContext(),
       timings: this.timings,
+    };
+  }
+
+  /** Test / debug hook: world mm → client px, and the live gizmo pivot. */
+  private exposeStudioDebug(): void {
+    window.__claypenStudio = {
+      toClient: (world) => {
+        const rect = this.canvas.getBoundingClientRect();
+        const v = new THREE.Vector3(world[0], world[1], world[2]).project(this.camera);
+        return [
+          rect.left + (v.x * 0.5 + 0.5) * rect.width,
+          rect.top + (-v.y * 0.5 + 0.5) * rect.height,
+        ];
+      },
+      gizmoPivot: () => this.gizmoPivotWorld,
+      projection: () => this.projectionMode,
     };
   }
 
@@ -634,17 +761,154 @@ export class StudioController {
     this.invalidate();
   }
 
+  // ---------------------------------------------------------------------------
+  // Camera presets, framing & projection. React chrome drives these through `studioBus`
+  // (or direct calls), never through a React render.
+  // ---------------------------------------------------------------------------
+
+  setProjectionMode(mode: CameraProjection): void {
+    if (useUIStore.getState().cameraProjection !== mode) {
+      useUIStore.getState().setCameraProjection(mode);
+    }
+    if (this.projectionMode === mode) return;
+    this.projectionMode = mode;
+    this.syncCameraFrustum();
+    this.updateCameraTransform();
+    this.invalidate();
+  }
+
+  toggleProjection(): void {
+    this.setProjectionMode(
+      this.projectionMode === 'perspective' ? 'orthographic' : 'perspective',
+    );
+  }
+
+  /** Smoothly eases to an orientation pill (~240 ms); snaps instantly for reduced motion. */
+  setViewPreset(preset: ViewPreset): void {
+    const pose = VIEW_PRESET_POSES[preset];
+    const targetTheta = this.theta + shortestAngleDelta(this.theta, pose.theta);
+    const targetPhi = clampPhi(pose.phi);
+    this.stopInertia();
+    if (this.prefersReducedMotion() || this.disposed) {
+      this.cancelCameraAnim();
+      this.theta = targetTheta;
+      this.phi = targetPhi;
+      this.updateCameraTransform();
+      this.invalidate();
+      return;
+    }
+    this.cameraAnim = {
+      startTheta: this.theta,
+      startPhi: this.phi,
+      targetTheta,
+      targetPhi,
+      startedAt: performance.now(),
+    };
+    this.invalidate();
+  }
+
+  private cancelCameraAnim(): void {
+    this.cameraAnim = null;
+  }
+
+  /** Fits the whole clay scene in the unobstructed clear area. */
+  frameAll(): void {
+    if (this.currentParts.length === 0) return;
+    this.frameBounds(computeSceneBounds(this.currentParts, 0, false, this.currentSculpt));
+  }
+
+  /** Fits the current selection (parts + groups) in the clear area. */
+  frameSelected(): void {
+    const doc = useDocumentStore.getState().history.present;
+    const ids = useDocumentStore.getState().selectedIds;
+    const bounds = getSelectionWorldBounds(doc, ids);
+    if (bounds) this.frameBounds(bounds);
+    else this.frameAll();
+  }
+
+  private frameBounds(bounds: WorldBounds): void {
+    const dx = (bounds.maxX - bounds.minX) * 0.5;
+    const dy = (bounds.maxY - bounds.minY) * 0.5;
+    const dz = (bounds.maxZ - bounds.minZ) * 0.5;
+    this.sceneRadius = Math.max(10, Math.hypot(dx, dy, dz));
+    this.target.set(
+      (bounds.minX + bounds.maxX) * 0.5,
+      (bounds.minY + bounds.maxY) * 0.5,
+      (bounds.minZ + bounds.maxZ) * 0.5,
+    );
+    this.userZoomed = false;
+    this.stopInertia();
+    this.cancelCameraAnim();
+    this.framing = true;
+    this.fitCameraToClearArea();
+    this.invalidate();
+  }
+
+  setGizmoMode(mode: GizmoMode): void {
+    useUIStore.getState().setGizmoMode(mode);
+    this.gizmo?.setMode(mode);
+    this.invalidate();
+  }
+
+  /** Refreshes gizmo visibility / pivot / mode from the stores (selection or tool changes). */
+  refreshGizmo(): void {
+    if (!this.gizmo) return;
+    const docState = useDocumentStore.getState();
+    const ui = useUIStore.getState();
+    const rawIds =
+      docState.selectedIds.length > 0
+        ? docState.selectedIds
+        : docState.selectedPartId !== null
+          ? [docState.selectedPartId]
+          : [];
+    const ids = getTransformableSelection(docState.history.present, rawIds);
+    this.gizmoIds = ids;
+    const pivot =
+      ids.length > 0 ? getSelectionCentroid(docState.history.present, ids) : null;
+    this.gizmoPivotWorld = pivot;
+    this.gizmo.setPivot(pivot);
+    this.gizmo.setMode(ui.gizmoMode);
+    this.gizmo.setVisible(isGizmoTool3D(ui.activeTool3D) && pivot !== null);
+    if (!isGizmoTool3D(ui.activeTool3D)) {
+      this.gizmo.cancelDrag();
+      this.snapGuides?.clear();
+    }
+    this.invalidate();
+  }
+
+  /** Escape / 2-finger cancel: abort a live gizmo drag and roll the preview back. */
+  cancelTransform(): void {
+    this.gizmo?.cancelDrag();
+    this.snapGuides?.clear();
+    useDocumentStore.getState().cancelTransformPreview();
+    this.refreshGizmo();
+    this.invalidate();
+  }
+
+
   private resize(width: number, height: number): void {
     if (width <= 0 || height <= 0 || this.disposed) return;
     this.width = width;
     this.height = height;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(width, height, false);
-    this.camera.aspect = width / height;
+    this.syncCameraFrustum();
     this.fitCameraToClearArea();
     this.applyCameraViewOffset();
-    this.camera.updateProjectionMatrix();
     this.invalidate();
+  }
+
+  /** Keeps both cameras' frustums in step with the pane size and the orbit distance. */
+  private syncCameraFrustum(): void {
+    if (this.width <= 0 || this.height <= 0) return;
+    const aspect = this.width / this.height;
+    this.perspectiveCamera.aspect = aspect;
+    this.perspectiveCamera.fov = this.fovDeg;
+    this.perspectiveCamera.updateProjectionMatrix();
+
+    const halfHeight = halfHeightForDistance(this.radius, this.fovDeg);
+    setOrthographicFrustum(this.orthoCamera, this.width, this.height, halfHeight);
+    this.applyCameraViewOffset();
   }
 
   /**
@@ -663,7 +927,7 @@ export class StudioController {
 
     const fillW = Math.min(0.72, usableW / clearW);
     const fillH = Math.min(0.72, usableH / clearH);
-    const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
+    const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(this.fovDeg * 0.5));
     const aspect = this.width / this.height;
 
     const effHalfTanV = tanHalfFov * (clearH / this.height);
@@ -676,6 +940,7 @@ export class StudioController {
     const distH = this.sceneRadius / (fillW * Math.max(0.02, sinHalfH));
 
     this.radius = Math.max(70, Math.min(900, Math.max(distV, distH)));
+    this.syncCameraFrustum();
     this.updateCameraTransform();
   }
 
@@ -683,17 +948,19 @@ export class StudioController {
     if (this.width <= 0 || this.height <= 0) return;
     const shiftX = (this.insets.left - this.insets.right) * 0.5;
     const shiftY = this.insets.top * 0.5;
-    if (Math.abs(shiftX) < 0.5 && Math.abs(shiftY) < 0.5) {
-      this.camera.clearViewOffset();
-    } else {
-      this.camera.setViewOffset(
-        this.width,
-        this.height,
-        -shiftX,
-        -shiftY,
-        this.width,
-        this.height,
-      );
+    for (const camera of [this.perspectiveCamera, this.orthoCamera]) {
+      if (Math.abs(shiftX) < 0.5 && Math.abs(shiftY) < 0.5) {
+        camera.clearViewOffset();
+      } else {
+        camera.setViewOffset(
+          this.width,
+          this.height,
+          -shiftX,
+          -shiftY,
+          this.width,
+          this.height,
+        );
+      }
     }
   }
 
@@ -702,8 +969,11 @@ export class StudioController {
     const x = this.target.x + this.radius * sinPhi * Math.sin(this.theta);
     const y = this.target.y + this.radius * Math.cos(this.phi);
     const z = this.target.z + this.radius * sinPhi * Math.cos(this.theta);
-    this.camera.position.set(x, y, z);
-    this.camera.lookAt(this.target);
+    for (const camera of [this.perspectiveCamera, this.orthoCamera]) {
+      camera.position.set(x, y, z);
+      camera.lookAt(this.target);
+      camera.updateMatrixWorld();
+    }
   }
 
   private applyChunksResponse(res: ChunksResponse): void {
@@ -951,8 +1221,9 @@ export class StudioController {
     const rotSpeed = 0.0075;
     const dTheta = -dxPx * rotSpeed;
     const dPhi = -dyPx * rotSpeed;
+    this.cancelCameraAnim();
     this.theta += dTheta;
-    this.phi = Math.max(0.18, Math.min(Math.PI * 0.48, this.phi + dPhi));
+    this.phi = clampPhi(this.phi + dPhi);
     if (!this.prefersReducedMotion()) {
       this.velTheta = dTheta * 0.7;
       this.velPhi = dPhi * 0.7;
@@ -964,7 +1235,8 @@ export class StudioController {
   /** Slides the orbit target in the screen plane (2-finger drag, trackpad scroll). */
   private panBy(dxPx: number, dyPx: number): void {
     if (this.height <= 0 || (dxPx === 0 && dyPx === 0)) return;
-    const perPx = (2 * this.radius * Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5))) / this.height;
+    this.cancelCameraAnim();
+    const perPx = (2 * this.radius * Math.tan(THREE.MathUtils.degToRad(this.fovDeg * 0.5))) / this.height;
     this.camera.updateMatrixWorld();
     this._right.setFromMatrixColumn(this.camera.matrixWorld, 0);
     this._up.setFromMatrixColumn(this.camera.matrixWorld, 1);
@@ -977,8 +1249,10 @@ export class StudioController {
 
   private zoomBy(scale: number): void {
     if (!Number.isFinite(scale) || scale <= 0) return;
+    this.cancelCameraAnim();
     this.userZoomed = true;
     this.radius = Math.max(70, Math.min(900, this.radius * scale));
+    this.syncCameraFrustum();
     this.updateCameraTransform();
     this.invalidate();
   }
@@ -1071,6 +1345,10 @@ export class StudioController {
       this.ghostGroup = null;
     }
     this.disposeChunkMeshes();
+    this.gizmo?.dispose();
+    this.gizmo = null;
+    this.snapGuides?.dispose();
+    this.snapGuides = null;
     this.envRT?.dispose();
     this.envRT = null;
     this.scene.environment = null;
@@ -1129,6 +1407,9 @@ export class StudioController {
     this.rebuildGhost();
     this.ring?.dispose();
     this.ring = new HoverRing(this.scene);
+    this.snapGuides = new SnapGuides3D(this.scene);
+    this.gizmo = new Gizmo3D(this.scene, this.gizmoHost);
+    this.refreshGizmo();
     this.invalidate();
   };
 
@@ -1144,12 +1425,28 @@ export class StudioController {
     const damping = 0.88;
     let needsMore = false;
 
+    const anim = this.cameraAnim;
+    if (anim) {
+      const t = Math.min(1, (performance.now() - anim.startedAt) / CAMERA_EASE_MS);
+      const e = easeInOutCubic(t);
+      this.theta = anim.startTheta + (anim.targetTheta - anim.startTheta) * e;
+      this.phi = anim.startPhi + (anim.targetPhi - anim.startPhi) * e;
+      if (t >= 1) {
+        this.theta = anim.targetTheta;
+        this.phi = anim.targetPhi;
+        this.cameraAnim = null;
+      } else {
+        needsMore = true;
+      }
+      this.updateCameraTransform();
+    }
+
     if (
       this.input.pointerCount === 0 &&
       (Math.abs(this.velTheta) > 1e-4 || Math.abs(this.velPhi) > 1e-4)
     ) {
       this.theta += this.velTheta;
-      this.phi = Math.max(0.18, Math.min(Math.PI * 0.48, this.phi + this.velPhi));
+      this.phi = clampPhi(this.phi + this.velPhi);
 
       this.velTheta *= damping;
       this.velPhi *= damping;
@@ -1158,9 +1455,10 @@ export class StudioController {
       if (Math.abs(this.velPhi) <= 1e-4) this.velPhi = 0;
 
       this.updateCameraTransform();
-      needsMore = this.velTheta !== 0 || this.velPhi !== 0;
+      needsMore = needsMore || this.velTheta !== 0 || this.velPhi !== 0;
     }
 
+    this.gizmo?.update(this.camera, this.height);
     this.renderer.render(this.scene, this.camera);
     if (!this.firstClaySignaled && this.clayGroup.children.length > 0) {
       this.firstClaySignaled = true;
@@ -1196,6 +1494,10 @@ export class StudioController {
     this.clearFinalizeTimer();
     this.ring?.dispose();
     this.ring = null;
+    this.gizmo?.dispose();
+    this.gizmo = null;
+    this.snapGuides?.dispose();
+    this.snapGuides = null;
     this.scheduler.dispose();
     this.disposeChunkMeshes();
     if (this.ghostGroup) {
@@ -1223,5 +1525,6 @@ export class StudioController {
     if (import.meta.env.DEV && window.__claypenDebug) {
       delete window.__claypenDebug;
     }
+    delete window.__claypenStudio;
   }
 }

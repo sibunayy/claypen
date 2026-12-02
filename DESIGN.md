@@ -306,7 +306,7 @@ From `src/ui/Icons.tsx`, one shared `baseProps`:
 - A new tool needs: an export in `Icons.tsx`, an id in the `Tool2DId` / `Tool3DId` union, an entry in `TOOLS_2D` / `TOOLS_3D` in `ToolRail.tsx` with a plain-English label. Active state, tooltip, and aria come free.
 
 Shipped 2D tools (all live since Milestone 3): Select, Draw, Shapes, Limb, Eyes, Smile, Reshape. M3 also adds the Front / Side view icons, Cut Out, Mirror X, eye, lock, trash, duplicate, folder, chevrons, sliders, convert, and the nine shape icons for the Shape picker.
-Shipped 3D tools (live since Milestone 4): Select, Pull Clay, Push Clay, Smooth, Grab, Groove, Paint. Transform stays visible but disabled (`--text-disabled`, `aria-disabled`, tooltip "Transform Gizmo arrives in Milestone 5") until M5. Select reuses the cursor icon; the 3D rail starts on Select so a first tap never changes the clay.
+Shipped 3D tools: Select, Pull Clay, Push Clay, Smooth, Grab, Groove, Paint (Milestone 4) and Transform (Milestone 5, `IconTransform`, switches `activeTool3D` to `'transform'`). Select reuses the cursor icon; the 3D rail starts on Select so a first tap never changes the clay. M5 also adds `IconMagnet`, `IconMultiSelect`, `IconUngroup`, `IconUnnest`, `IconArrowUp` / `IconArrowDown` and `IconKeyboard`.
 
 ---
 
@@ -403,7 +403,7 @@ Shipped copy, as calibration:
 | Inspector empty | "Nothing selected" / "Select a shape to see its roundedness, thickness and colour" |
 | Layers empty | "Scene" / "No shapes yet" |
 | Transparency hint | "Use solid surfaces instead of blurred glass" |
-| Coming-soon titles | "Export & AR (coming in Milestone 6)", "Transform Gizmo arrives in Milestone 5" |
+| Coming-soon titles | "Export & AR (coming in Milestone 6)" |
 | Brush hints | "Drag over the clay to build it outward.", "Draw a crease for fur lines, seams or a smile.", "Colour stays on the clay when you change its shape." |
 | Toasts | "Undid Add Star", "Redid Move Clay Body", "Switch to Front view to sketch new shapes" |
 | Inspector empty | "Nothing selected" / "Tap a shape to see its Roundness, Thickness and colour" |
@@ -477,16 +477,32 @@ The pane's centre empty-state caption is gone — the clay is the content, and t
 - **Split rail switch:** in Live Split View only, a stacked **2D | 3D** segmented pill tops the rail (38 px segments in a 3 px pill, the top-bar recipe). It chooses which tool set the rail offers and whether the 3D pane's brushes are live, so sculpting never requires leaving Split.
 - **Keys and settings:** `[` / `]` change brush size by 2 mm (3D tools only, never while typing) with a quiet toast, "Brush size 12 mm". Settings carries **Pencil draws, fingers navigate** as a normal switch row; it is the one preference behind both the 2D and 3D viewports. In 3D, once a Pencil has been seen, a finger on the clay orbits instead of sculpting.
 
+### Transform, hierarchy, camera and shortcuts (Milestone 5)
+
+Plain-English words only in UI copy: "Move", "Rotate", "Scale", "Axis Scale", "Snap", "Group", "Folder" — never matrix, quaternion or boolean.
+
+- **Transform Quick Bar** (`TransformQuickBar`): the Sculpt Quick Bar's twin, bottom-left of the 3D pane, shown only while Transform is the live tool (never together with the sculpt bar). A `role="radiogroup"` of **Move / Rotate / Scale / Axis Scale** pills, a **Snap** toggle (magnet icon, On / Off chip) and a **1 / 5 / 10 mm** grid-step group. Every control is ≥ 44 px; it lifts above the compact bottom sheet like the sculpt bar.
+- **Gizmo** (`gizmo3d.ts`, `snapGuides3d.ts`): an overlay on the selected part or folder; one drag = one undo step ("Undid Transform"). Snapping is magnetic to the grid step; hairline guides show only while a snap is active. Escape cancels a drag. No idle frames: it renders only on change.
+- **Camera Pills** (`CameraPills`): glass pill group bottom-centre of the 3D pane — **Front, Back, Left, Right, Top, 3/4**, **Fit** (Frame All), **Fit Sel** (Frame Selected), **Ortho** toggle. In Slide Over (< 700 px) it collapses to one **Views** button. Ortho updates `uiStore.cameraProjection`; the quiet caption reads "3D Studio · Perspective" or "3D Studio · Orthographic". View moves ease ~240 ms and snap instantly under reduced motion.
+- **Layer Shelf tree** (`LayersPanel`, `layerTree.ts`): a nested tree, top of the stack first, rendered by both the right panel and the compact bottom sheet. Toolbar: **Multi** (touch multi-select; Shift / Cmd-click also works), **Group**, **Ungroup**, **Duplicate**, plus **Add Shape** in the header. A strip under it (one row selected) offers **Move Up, Move Down, Unnest, Rename, Delete**, the accessible alternative to dragging.
+  - Group row: chevron + folder cell (44 px, toggles collapse, never writes undo), name, child-count badge (`.tabular-nums`), Mirror X badge, Eye, Lock.
+  - Part row: shape-icon thumbnail with a colour dot, name, Cut Out and Mirror X badges, Eye, Lock. Each level indents 14 px, capped at four.
+  - **Drag:** the leading cell is the handle (`touch-action: none`, 6 px threshold). Drop on the top or bottom edge of a row draws a 3 px accent drop line (reorder / re-parent); drop on the middle of a folder rings it (`dropInto`) and nests. Cycles are refused by `canReparent`, so no hint shows. A drop is one undo step; Escape cancels.
+  - **Rename:** double-tap a name, or Rename in the strip. Enter or blur commits, Escape cancels.
+  - **Long-press (500 ms, touch / Pencil) or right-click** a row opens the Context Pill, which respects inherited locks (`isEffectivelyLocked`).
+- **Precision section** (`PrecisionSection`): collapsed by default, for a picked part or folder. Position X / Y / Z (mm), Rotation (°), Scale (×, clamped 0.15–5). Fields are 44 px, `.tabular-nums`; Enter or blur commits one undo step; read-only when locked.
+- **Keyboard Shortcuts** (`ShortcutsModal`): `?` toggles it, and Settings has a **Keyboard Shortcuts** row. It is the modal recipe (dialog, Tab trap, Escape and backdrop dismiss, focus restore, 44 px close). Global keys are ignored while any modal is open or a text field has focus: ⌘/Ctrl + Z, Shift + Z, D, G, Shift + G; Delete; Escape; arrows 1 mm, Shift + arrows 5 mm; 1 / 2 / 3; O ("Orthographic view" / "Perspective view" toast); S or G ("Snapping on / off" toast); `[` `]`; `?`.
+
 ### Add a layer row
 
-No row component ships. Build it from the system:
+The shipped row lives in `LayersPanel`. Rules any new row type must follow:
 
-- Height 44 — rows are pressable, so they take the floor, not 40. Label sits on a `--text-sm` line; the whole row width is the target, never just the label.
-- Icon 20 px, `--text-secondary`; label `--text-sm` at `--text-primary`.
-- Selected: `--accent-soft` fill, `--accent` icon and border — the same active language as rail tools.
+- Height 44 — rows are pressable, so they take the floor, not 40. Label sits on a `--text-sm` line; the name is the main target.
+- Icon 18–20 px, `--text-secondary`; label `--text-sm` at `--text-primary`.
+- Selected: `--accent-soft` fill, `--accent` border — the same active language as rail tools.
 - Rounded with `--radius-sm` on the fill only, since rows are dense.
 - Separators: `1px solid var(--hairline)` between rows, none after the last.
-- Hover: `--surface-control-hover`. Never a colour change on hover for text.
+- Hover: `--surface-control-hover`, behind `@media (hover: hover)`. Never a colour change on hover for text.
 
 ### Add a new floating surface
 
@@ -510,9 +526,12 @@ Honest list of what is placeholder, missing, or inconsistent today.
 **Shipped in Milestone 4 (no longer gaps)**
 - Pull, Push, Smooth, Grab, Groove and Paint are live on the 3D canvas, with the brush Inspector sections, hover ring, Sculpt Quick Bar, HSB / Hex picker and the shared "Pencil draws, fingers navigate" setting above.
 
+**Shipped in Milestone 5 (no longer gaps)**
+- The Transform tool, gizmo, snapping, camera pills with Orthographic, the nested Layer Shelf with drag / Multi / Group, the Precision section for parts and folders, and the `?` Shortcuts list.
+
 **Placeholders (by design, arriving later)**
-1. **The 3D Transform tool is disabled.** The move / rotate / scale gizmo arrives in Milestone 5.
-2. **Groups have no hierarchy UI yet.** The Context Pill can group a part, but the tree (nest, collapse, drag to reorder) lands in Milestone 5.
+1. **Layer Shelf drag has no edge auto-scroll.** Long shelves scroll by hand while dragging; Move Up / Move Down cover the gap.
+2. **Precision shows a folder child's numbers inside its folder**, not in world space, with a hint saying so.
 3. **Star and other sharp-tipped shapes can mesh a little rough** at 0.7 mm voxels (Surface Nets on sub-voxel tips). It is most visible under Glossy Toy.
 4. **App icon is missing, not just placeholder.** `index.html` and `manifest.webmanifest` both reference `/apple-touch-icon.png`; the file is not in `public/`. Needs a real clay-lump icon before any install test.
 **Tokens that are still weak or missing**

@@ -4,7 +4,7 @@
 
 import type { DocumentPart, PartPatch } from '../../core/document/types';
 import { MAX_TAPER, resolveSideProfile } from '../../core/sdf/primitives';
-import type { ShapeParams } from '../../core/sdf/types';
+import type { PartTransform, ShapeParams } from '../../core/sdf/types';
 
 import { hexToRgb, rgbToHex, type Rgb } from '../../core/geometry/colour';
 
@@ -106,22 +106,44 @@ export function sizePatch(part: DocumentPart, radius: number): PartPatch {
 
 export type TransformField = 'position' | 'rotation' | 'scale';
 
-/** One component of position (mm), rotation (degrees in, radians stored) or scale (>0.05). */
+/** Allowed per-axis scale in the Precision section (kids can't shrink a part to nothing). */
+export const SCALE_RANGE = { min: 0.15, max: 5 } as const;
+
+/** Returns `transform` with one component replaced (rotation in degrees, scale clamped). */
+export function withTransformComponent(
+  transform: PartTransform,
+  field: TransformField,
+  index: 0 | 1 | 2,
+  value: number,
+): PartTransform {
+  const current = transform[field];
+  const stored =
+    field === 'rotation'
+      ? degToRad(value)
+      : field === 'scale'
+        ? clamp(value, SCALE_RANGE.min, SCALE_RANGE.max)
+        : value;
+  const next: [number, number, number] = [current[0], current[1], current[2]];
+  next[index] = stored;
+  return { ...transform, [field]: next };
+}
+
+/** Reads one component of a transform (rotation reported in degrees). */
+export function transformValue(transform: PartTransform, field: TransformField, index: 0 | 1 | 2): number {
+  const v = transform[field][index];
+  return field === 'rotation' ? radToDeg(v) : v;
+}
+
+/** One component of position (mm), rotation (degrees in, radians stored) or scale (0.15–5). */
 export function transformComponentPatch(
   part: DocumentPart,
   field: TransformField,
   index: 0 | 1 | 2,
   value: number,
 ): PartPatch {
-  const current = part.transform[field];
-  const stored =
-    field === 'rotation' ? degToRad(value) : field === 'scale' ? Math.max(0.05, value) : value;
-  const next: [number, number, number] = [current[0], current[1], current[2]];
-  next[index] = stored;
-  return { transform: { ...part.transform, [field]: next } };
+  return { transform: withTransformComponent(part.transform, field, index, value) };
 }
 
 export function transformComponentValue(part: DocumentPart, field: TransformField, index: 0 | 1 | 2): number {
-  const v = part.transform[field][index];
-  return field === 'rotation' ? radToDeg(v) : v;
+  return transformValue(part.transform, field, index);
 }

@@ -1,0 +1,146 @@
+/* Transform quick bar: glass pill, bottom-left of the 3D pane, only while Transform is live. */
+.bar {
+  position: absolute;
+  left: calc(var(--safe-left) + var(--space-16));
+  bottom: calc(var(--safe-bottom) + var(--space-16));
+  z-index: var(--z-chrome);
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  max-width: calc(100% - var(--safe-left) - var(--safe-right) - var(--space-32));
+  padding: var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--surface-glass);
+  backdrop-filter: var(--backdrop-blur);
+  -webkit-backdrop-filter: var(--backdrop-blur);
+  border: 1px solid var(--hairline-raised);
+  box-shadow: var(--glass-inset), var(--shadow-chrome);
+  touch-action: manipulation;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.bar::-webkit-scrollbar {
+  display: none;
+}
+
+/* The tool rail floats at the left edge of this pane in 3D-only mode: sit clear of it. */
+.bar[data-rail-in-pane='true'] {
+  left: calc(var(--safe-left) + var(--space-16) + 72px);
+}
+
+.modeGroup,
+.gridGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-segment-bg);
+  border: 1px solid var(--hairline);
+  flex-shrink: 0;
+}
+
+.modeBtn,
+.gridBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 40px;
+  min-width: 44px;
+  padding: 0 var(--space-8);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-spring),
+    color var(--duration-fast) var(--ease-spring),
+    box-shadow var(--duration-fast) var(--ease-spring);
+}
+
+.modeBtnOn,
+.gridBtnOn {
+  background: var(--surface-segment-thumb);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-control);
+}
+
+.gridUnit {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-height: 44px;
+  padding: 0 var(--space-12);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-spring),
+    border-color var(--duration-fast) var(--ease-spring),
+    color var(--duration-fast) var(--ease-spring);
+}
+
+@media (hover: hover) {
+  .btn:not(.btnOn):hover {
+    background: var(--surface-control-hover);
+    color: var(--text-primary);
+  }
+}
+
+.btnOn {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.btnOn svg {
+  color: var(--accent);
+}
+
+.state {
+  min-width: 28px;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-control);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-align: center;
+}
+
+.stateOn {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+/* Slide Over: drop the Snap label and grid units so the pill never crowds the view caption. */
+@media (max-width: 520px) {
+  .label,
+  .gridUnit {
+    display: none;
+  }
+
+  .modeBtn,
+  .gridBtn {
+    min-width: 40px;
+    padding: 0 var(--space-6);
+  }
+}

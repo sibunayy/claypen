@@ -1,7 +1,7 @@
 import { useEffect, useRef, type MouseEvent } from 'react';
 import { useUIStore } from '../store/uiStore';
 import type { ThemePreference } from '../store/splitMath';
-import { IconClose } from './Icons';
+import { IconChevronRight, IconClose } from './Icons';
 import styles from './SettingsModal.module.css';
 
 const FOCUSABLE_SELECTOR =
@@ -14,6 +14,7 @@ export function SettingsModal() {
   const pencilNavigate = useUIStore((s) => s.pencilDrawsFingersNavigate);
 
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
+  const setShortcutsOpen = useUIStore((s) => s.setShortcutsOpen);
   const setTheme = useUIStore((s) => s.setTheme);
   const setReduceTransparency = useUIStore((s) => s.setReduceTransparency);
   const setPencilNavigate = useUIStore((s) => s.setPencilDrawsFingersNavigate);
@@ -161,6 +162,22 @@ export function SettingsModal() {
             <span className={styles.switchThumb} />
           </button>
         </div>
+
+        <button
+          type="button"
+          className={styles.linkRow}
+          data-testid="open-shortcuts"
+          onClick={() => {
+            setSettingsOpen(false);
+            setShortcutsOpen(true);
+          }}
+        >
+          <span className={styles.rowText}>
+            <span className={styles.label}>Keyboard Shortcuts</span>
+            <span className={styles.hint}>See every key you can use. Press ? any time.</span>
+          </span>
+          <IconChevronRight />
+        </button>
       </div>
     </div>
   );

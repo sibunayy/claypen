@@ -25,8 +25,18 @@ export interface DocumentPart extends ScenePart {
   readonly meltRadius: number;
   readonly colour: readonly [number, number, number];
   readonly mirrorX: boolean;
+  /**
+   * Explicit sibling position among the children of `groupId` (parts and groups interleaved).
+   * Absent until the first structural / reorder edit; then the array index is the fallback.
+   * Array order of `ClayDocument.parts` stays the SDF stacking order (cut-outs apply to what is above).
+   */
+  readonly order?: number;
 }
 
+/**
+ * A folder node. Groups nest via `parentId`; `transform` is LOCAL to the parent group (or the
+ * world when `parentId` is null) and moves / rotates / scales every descendant with it.
+ */
 export interface PartGroup {
   readonly id: string;
   readonly name: string;
@@ -34,6 +44,10 @@ export interface PartGroup {
   readonly locked: boolean;
   readonly collapsed: boolean;
   readonly mirrorX: boolean;
+  readonly parentId: string | null;
+  /** Sibling position among the children of `parentId` (lower = earlier in the Layer Shelf). */
+  readonly order: number;
+  readonly transform: PartTransform;
 }
 
 export interface ClayDocument {

@@ -79,9 +79,9 @@ async function paintPixels(page: Page): Promise<number> {
   }, png.toString('base64'));
 }
 
-test('3D mode offers every brush as an enabled 44pt+ target; Transform waits for Milestone 5', async ({ page }) => {
+test('3D mode offers every brush and transform tool as an enabled 44pt+ target', async ({ page }) => {
   await open3D(page);
-  for (const name of ['Select', 'Pull Clay', 'Push Clay', 'Smooth', 'Grab', 'Groove', 'Paint']) {
+  for (const name of ['Select', 'Pull Clay', 'Push Clay', 'Smooth', 'Grab', 'Groove', 'Paint', 'Transform']) {
     const btn = tool(page, name);
     await expect(btn, name).toBeVisible();
     await expect(btn, name).not.toHaveAttribute('aria-disabled', 'true');
@@ -89,11 +89,15 @@ test('3D mode offers every brush as an enabled 44pt+ target; Transform waits for
     expect(box?.width ?? 0, `${name} width`).toBeGreaterThanOrEqual(44);
     expect(box?.height ?? 0, `${name} height`).toBeGreaterThanOrEqual(44);
   }
-  const transform = tool(page, 'Transform');
-  await expect(transform).toHaveAttribute('aria-disabled', 'true');
-  await expect(transform).toHaveAttribute('title', 'Transform Gizmo arrives in Milestone 5');
   // A fresh studio starts on Select so a first tap never changes the clay.
   await expect(tool(page, 'Select')).toHaveAttribute('aria-pressed', 'true');
+
+  const transform = tool(page, 'Transform');
+  await transform.click();
+  await expect(transform).toHaveAttribute('aria-pressed', 'true');
+  // The M5 transform gizmo exposes its four modes as touch-sized pills.
+  await expect(page.getByRole('button', { name: 'Move transform' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Axis Scale transform' })).toBeVisible();
 });
 
 test('Pull sculpts the clay as ONE undo step; Undo rolls back and Redo restores', async ({ page }) => {

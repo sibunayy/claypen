@@ -33,7 +33,13 @@ import { resolveEyeGeometry } from '../sdf/eyes';
 import { limbPointRadii, limbRadii } from '../sdf/limb';
 import { profileScaleAt, resolveSideProfile } from '../sdf/primitives';
 import { sampleSmileArc, smileRadius } from '../sdf/smile';
-import type { PartOperation, ScenePart } from '../sdf/types';
+import type { PartOperation, PartTransform, ScenePart } from '../sdf/types';
+import {
+  getEffectiveTransform,
+  isEffectivelyMirrored,
+  isEffectivelyVisible,
+} from '../document/hierarchy';
+import type { ClayDocument, DocumentPart, PartGroup } from '../document/types';
 
 export type ProjectionView = 'front' | 'side';
 
@@ -551,3 +557,89 @@ export function hitTestProjectedParts(
 export function projectPointToView(view: ProjectionView, world: Vec3): Vec2 {
   return projectWorld(view, world, false);
 }
+
+// ---------------------------------------------------------------------------
+// Document-aware projection (inherited group transforms / visibility / mirroring)
+// ---------------------------------------------------------------------------
+
+interface DocumentProjectionCache {
+  readonly groups: readonly PartGroup[];
+  readonly transform: PartTransform;
+  readonly mirrored: boolean;
+  readonly views: Map<ProjectionView, ProjectedPart>;
+}
+
+const documentProjectionCache = new WeakMap<DocumentPart, DocumentProjectionCache>();
+
+function projectDocumentPartCached(
+  doc: ClayDocument,
+  part: DocumentPart,
+  transform: PartTransform,
+  mirrored: boolean,
+  view: ProjectionView,
+): ProjectedPart {
+  const cached = documentProjectionCache.get(part);
+  if (
+    cached &&
+    cached.groups === doc.groups &&
+    cached.transform === transform &&
+    cached.mirrored === mirrored
+  ) {
+    const hit = cached.views.get(view);
+    if (hit) return hit;
+  }
+
+  const scene: ScenePart = { ...part, transform, mirrorX: mirrored };
+  const projected = projectPart(scene, view);
+  if (
+    cached &&
+    cached.groups === doc.groups &&
+    cached.transform === transform &&
+    cached.mirrored === mirrored
+  ) {
+    cached.views.set(view, projected);
+  } else {
+    documentProjectionCache.set(part, {
+      groups: doc.groups,
+      transform,
+      mirrored,
+      views: new Map([[view, projected]]),
+    });
+  }
+  return projected;
+}
+
+/**
+ * Projects one document part with its inherited group transform / mirror baked in, and returns
+ * `null` when an ancestor group (or the part itself) is hidden.
+ */
+export function projectDocumentPart(
+  doc: ClayDocument,
+  partId: string,
+  view: ProjectionView,
+): ProjectedPart | null {
+  const part = doc.parts.find((p) => p.id === partId);
+  if (!part || !isEffectivelyVisible(doc, part.id)) return null;
+  const transform = getEffectiveTransform(doc, part.id) ?? part.transform;
+  return projectDocumentPartCached(
+    doc,
+    part,
+    transform,
+    isEffectivelyMirrored(doc, part.id),
+    view,
+  );
+}
+
+/** Every visible document part projected onto `view` in document order. */
+export function projectDocumentParts(doc: ClayDocument, view: ProjectionView): ProjectedPart[] {
+  const out: ProjectedPart[] = [];
+  for (const part of doc.parts) {
+    if (!isEffectivelyVisible(doc, part.id)) continue;
+    const transform = getEffectiveTransform(doc, part.id) ?? part.transform;
+    out.push(
+      projectDocumentPartCached(doc, part, transform, isEffectivelyMirrored(doc, part.id), view),
+    );
+  }
+  return out;
+}
+

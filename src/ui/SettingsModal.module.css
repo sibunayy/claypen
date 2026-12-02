@@ -87,7 +87,7 @@
 }
 
 .segmentBtn {
-  height: 40px;
+  min-height: 44px;
   border: none;
   border-radius: var(--radius-pill);
   background: transparent;
@@ -153,4 +153,31 @@
 
 .switchOn .switchThumb {
   transform: translateX(20px);
+}
+
+.linkRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-control);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.linkRow svg {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+@media (hover: hover) {
+  .linkRow:hover {
+    background: var(--surface-control-hover);
+  }
 }

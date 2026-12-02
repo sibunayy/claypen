@@ -200,7 +200,7 @@
 }
 
 .segBtn {
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 var(--space-8);
   border: none;
   border-radius: var(--radius-pill);
@@ -467,6 +467,7 @@
 }
 
 .layerRow {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-4);
@@ -474,6 +475,9 @@
   padding-left: var(--space-8);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .layerRow + .layerRow {
@@ -628,4 +632,193 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+}
+
+/* ---- Layer Shelf tree (M5) ---- */
+
+.layersToolbar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--space-4);
+}
+
+.toolbarBtn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 44px;
+  min-height: 52px;
+  padding: var(--space-4) 2px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-control);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-spring),
+    border-color var(--duration-fast) var(--ease-spring);
+}
+
+@media (hover: hover) {
+  .toolbarBtn:not(:disabled):not(.toolbarBtnOn):hover {
+    background: var(--surface-control-hover);
+  }
+}
+
+.toolbarBtn:disabled {
+  color: var(--text-disabled);
+  cursor: default;
+}
+
+.toolbarBtnOn {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.layersStrip {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: var(--space-4);
+}
+
+.stripBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .stripBtn:not(:disabled):hover {
+    background: var(--surface-control-hover);
+    color: var(--text-primary);
+  }
+}
+
+.stripBtn:disabled {
+  color: var(--text-disabled);
+  cursor: default;
+}
+
+/* Leading cell: folder toggle for groups, shape thumbnail + drag handle for parts. */
+.layerLead {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: grab;
+  touch-action: none;
+}
+
+.layerLead:active {
+  cursor: grabbing;
+}
+
+.layerThumb {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-control);
+  color: var(--text-primary);
+}
+
+.layerThumb .layerDot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 11px;
+  height: 11px;
+}
+
+.layerCount {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-control);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.layerBtnInherited {
+  opacity: 0.55;
+}
+
+.renameInput {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 var(--space-8);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--surface-control);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-sm);
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.layerDragging {
+  opacity: 0.45;
+}
+
+/* Crisp drop line above / below a row, or a ring around a folder it will nest into. */
+.dropAbove::before,
+.dropBelow::after {
+  content: '';
+  position: absolute;
+  left: var(--space-4);
+  right: var(--space-4);
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.dropAbove::before {
+  top: -2px;
+}
+
+.dropBelow::after {
+  bottom: -2px;
+}
+
+.dropInto {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.numFieldUnit {
+  color: var(--text-tertiary);
 }

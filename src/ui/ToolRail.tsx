@@ -45,10 +45,9 @@ const TOOLS_3D: Array<ToolItem<Tool3DId>> = [
   { id: 'groove', label: 'Groove', icon: <IconGroove /> },
   { id: 'paint', label: 'Paint', icon: <IconPaint /> },
   {
-    id: 'move',
+    id: 'transform',
     label: 'Transform',
     icon: <IconTransform />,
-    unavailable: 'Transform Gizmo arrives in Milestone 5',
   },
 ];
 

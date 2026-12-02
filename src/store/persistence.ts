@@ -4,6 +4,8 @@ const SPLIT_RATIO_KEY = 'claypen.splitRatio';
 const THEME_KEY = 'claypen.theme';
 const REDUCE_TRANSPARENCY_KEY = 'claypen.reduceTransparency';
 const PENCIL_NAVIGATE_KEY = 'claypen.pencilDrawsFingersNavigate';
+const SNAP_ENABLED_KEY = 'claypen.snapEnabled';
+const SNAP_GRID_KEY = 'claypen.snapGridMm';
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -124,6 +126,51 @@ export function savePencilDrawsFingersNavigate(
   if (!storage) return;
   try {
     storage.setItem(PENCIL_NAVIGATE_KEY, value ? 'true' : 'false');
+  } catch {
+    // Ignore
+  }
+}
+
+/** Magnetic snapping, on by default. */
+export function loadSnapEnabled(storage: StorageLike | null = getDefaultStorage()): boolean {
+  if (!storage) return true;
+  try {
+    return storage.getItem(SNAP_ENABLED_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function saveSnapEnabled(
+  value: boolean,
+  storage: StorageLike | null = getDefaultStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(SNAP_ENABLED_KEY, value ? 'true' : 'false');
+  } catch {
+    // Ignore
+  }
+}
+
+/** Grid step in mm (1 | 5 | 10), default 5. */
+export function loadSnapGridMm(storage: StorageLike | null = getDefaultStorage()): 1 | 5 | 10 {
+  if (!storage) return 5;
+  try {
+    const raw = Number(storage.getItem(SNAP_GRID_KEY));
+    return raw === 1 || raw === 5 || raw === 10 ? raw : 5;
+  } catch {
+    return 5;
+  }
+}
+
+export function saveSnapGridMm(
+  value: 1 | 5 | 10,
+  storage: StorageLike | null = getDefaultStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(SNAP_GRID_KEY, String(value));
   } catch {
     // Ignore
   }

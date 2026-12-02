@@ -11,10 +11,14 @@ import {
 import {
   loadPencilDrawsFingersNavigate,
   loadReduceTransparencyOverride,
+  loadSnapEnabled,
+  loadSnapGridMm,
   loadSplitRatio,
   loadTheme,
   savePencilDrawsFingersNavigate,
   saveReduceTransparency,
+  saveSnapEnabled,
+  saveSnapGridMm,
   saveSplitRatio,
   saveTheme,
 } from './persistence';
@@ -39,11 +43,15 @@ export type Tool3DId =
   | 'groove'
   | 'paint'
   | 'select'
+  | 'transform'
   | 'move'
   | 'rotate'
   | 'scale';
 export type ClayFinishId = 'matte' | 'glossy' | 'pastel' | 'ceramic';
 export type GrooveProfileId = 'v' | 'u';
+export type GizmoMode = 'move' | 'rotate' | 'scale' | 'scaleNonUniform';
+export type CameraProjection = 'perspective' | 'orthographic';
+export type SnapGridMm = 1 | 5 | 10;
 /** Which tool set the left rail shows while in Split mode. */
 export type RailContext = '2d' | '3d';
 
@@ -57,8 +65,20 @@ const BRUSH_TOOLS_3D: ReadonlySet<Tool3DId> = new Set<Tool3DId>([
   'paint',
 ]);
 
+/** Tools that show the 3D transform gizmo instead of sculpting. */
+const GIZMO_TOOLS_3D: ReadonlySet<Tool3DId> = new Set<Tool3DId>([
+  'transform',
+  'move',
+  'rotate',
+  'scale',
+]);
+
 export function isBrushTool3D(tool: Tool3DId): boolean {
   return BRUSH_TOOLS_3D.has(tool);
+}
+
+export function isGizmoTool3D(tool: Tool3DId): boolean {
+  return GIZMO_TOOLS_3D.has(tool);
 }
 
 export const BRUSH_RADIUS_RANGE = { min: 2, max: 28 } as const;
@@ -72,9 +92,10 @@ function clampRange(value: number, range: { readonly min: number; readonly max: 
   return Math.min(range.max, Math.max(range.min, value));
 }
 
-/** Floating part-actions pill (long-press in 2D or 3D). Client coordinates in CSS px. */
+/** Floating actions pill (long-press / right-click on a part or a Layer Shelf row). CSS px. */
 export interface ContextPillState {
-  partId: string;
+  /** The part or group id the pill is acting on. */
+  nodeId: string;
   x: number;
   y: number;
 }
@@ -117,6 +138,16 @@ export interface UIState {
   railContext: RailContext;
   /** Shared by 2D and 3D: with Apple Pencil in use, fingers orbit / pan instead of drawing. */
   pencilDrawsFingersNavigate: boolean;
+  /** Magnetic snapping for the 3D transform gizmo. */
+  snapEnabled: boolean;
+  /** Grid step used by snapping and the 3D floor grid. */
+  snapGridMm: SnapGridMm;
+  /** Active 3D transform gizmo mode. */
+  gizmoMode: GizmoMode;
+  /** 3D studio camera projection (preserves apparent framing size when switching). */
+  cameraProjection: CameraProjection;
+  /** Keyboard Shortcuts overlay (`?`). */
+  shortcutsOpen: boolean;
 
   setViewMode: (mode: ViewMode) => void;
   setCompactFocus: (focus: '2d' | '3d') => void;
@@ -148,10 +179,18 @@ export interface UIState {
   setReduceTransparency: (reduce: boolean) => void;
   setSystemReduceTransparency: (reduce: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
-  openContextPill: (partId: string, x: number, y: number) => void;
+  setShortcutsOpen: (open: boolean) => void;
+  toggleShortcutsOpen: () => void;
+  openContextPill: (nodeId: string, x: number, y: number) => void;
   closeContextPill: () => void;
   setRailContext: (context: RailContext) => void;
   setPencilDrawsFingersNavigate: (on: boolean) => void;
+  setSnapEnabled: (on: boolean) => void;
+  toggleSnapEnabled: () => void;
+  setSnapGridMm: (grid: SnapGridMm) => void;
+  setGizmoMode: (mode: GizmoMode) => void;
+  setCameraProjection: (projection: CameraProjection) => void;
+  toggleCameraProjection: () => void;
 }
 
 /**
@@ -199,6 +238,11 @@ export const useUIStore = create<UIState>((set, get) => ({
   contextPill: null,
   railContext: '2d',
   pencilDrawsFingersNavigate: loadPencilDrawsFingersNavigate(),
+  snapEnabled: loadSnapEnabled(),
+  snapGridMm: loadSnapGridMm(),
+  gizmoMode: 'move',
+  cameraProjection: 'perspective',
+  shortcutsOpen: false,
 
   setViewMode: (mode) =>
     set((state) => {
@@ -291,11 +335,39 @@ export const useUIStore = create<UIState>((set, get) => ({
   },
 
   setSettingsOpen: (open) => set({ settingsOpen: open }),
-  openContextPill: (partId, x, y) => set({ contextPill: { partId, x, y } }),
+  setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
+  toggleShortcutsOpen: () => set((s) => ({ shortcutsOpen: !s.shortcutsOpen })),
+  openContextPill: (nodeId, x, y) => set({ contextPill: { nodeId, x, y } }),
   closeContextPill: () => set((s) => (s.contextPill === null ? s : { contextPill: null })),
   setRailContext: (context) => set((s) => (s.railContext === context ? s : { railContext: context })),
   setPencilDrawsFingersNavigate: (on) => {
     savePencilDrawsFingersNavigate(on);
     set({ pencilDrawsFingersNavigate: on });
   },
+
+  setSnapEnabled: (on) => {
+    saveSnapEnabled(on);
+    set({ snapEnabled: on });
+  },
+
+  toggleSnapEnabled: () =>
+    set((s) => {
+      const next = !s.snapEnabled;
+      saveSnapEnabled(next);
+      return { snapEnabled: next };
+    }),
+
+  setSnapGridMm: (grid) => {
+    saveSnapGridMm(grid);
+    set({ snapGridMm: grid });
+  },
+
+  setGizmoMode: (mode) => set({ gizmoMode: mode }),
+
+  setCameraProjection: (projection) => set({ cameraProjection: projection }),
+
+  toggleCameraProjection: () =>
+    set((s) => ({
+      cameraProjection: s.cameraProjection === 'perspective' ? 'orthographic' : 'perspective',
+    })),
 }));

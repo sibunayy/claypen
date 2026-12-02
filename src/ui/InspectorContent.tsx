@@ -1,8 +1,10 @@
 import { useRef } from 'react';
+import { getGroup } from '../core/document/hierarchy';
 import { selectSelectedPart, useDocumentStore } from '../store/documentStore';
 import { is3DContext, isBrushTool3D, useUIStore } from '../store/uiStore';
 import type { BrushToolId } from '../viewport3d/sculptInput';
 import { FinishSection } from './inspector/FinishSection';
+import { GroupInspector } from './inspector/GroupInspector';
 import { LayersPanel } from './inspector/LayersPanel';
 import { NothingSelected, PartInspector } from './inspector/PartInspector';
 import { PaintSection } from './inspector/PaintSection';
@@ -18,6 +20,10 @@ export function InspectorContent() {
   const inspectorTab = useUIStore((s) => s.inspectorTab);
   const setInspectorTab = useUIStore((s) => s.setInspectorTab);
   const part = useDocumentStore(selectSelectedPart);
+  const group = useDocumentStore((s) => {
+    const only = s.selectedIds.length === 1 ? s.selectedIds[0] : undefined;
+    return only === undefined ? undefined : getGroup(s.history.present, only);
+  });
   // Brush controls lead while a 3D brush is the live tool; Select / 2D context shows the part.
   const brushTool = useUIStore((s) =>
     is3DContext(s) && isBrushTool3D(s.activeTool3D) ? (s.activeTool3D as BrushToolId) : null,
@@ -95,6 +101,8 @@ export function InspectorContent() {
               <SculptSection tool={brushTool} />
             ) : part ? (
               <PartInspector part={part} />
+            ) : group ? (
+              <GroupInspector group={group} />
             ) : (
               <NothingSelected />
             )}
