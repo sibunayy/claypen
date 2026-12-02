@@ -1,5 +1,11 @@
 import type { ScenePart } from '../core/sdf/types';
 
+export interface WarmupRequest {
+  readonly type: 'warmup';
+  readonly jobId: number;
+  readonly generation: number;
+}
+
 export interface BuildRequest {
   readonly type: 'build';
   readonly jobId: number;
@@ -29,6 +35,12 @@ export interface ChunksResponse {
   readonly chunks: readonly TransferredChunk[];
 }
 
+export interface ReadyResponse {
+  readonly type: 'ready';
+  readonly jobId: number;
+  readonly generation: number;
+}
+
 export interface ErrorResponse {
   readonly type: 'error';
   readonly jobId: number;
@@ -36,5 +48,5 @@ export interface ErrorResponse {
   readonly message: string;
 }
 
-export type WorkerRequest = BuildRequest;
-export type WorkerResponse = ChunksResponse | ErrorResponse;
+export type WorkerRequest = WarmupRequest | BuildRequest;
+export type WorkerResponse = ReadyResponse | ChunksResponse | ErrorResponse;

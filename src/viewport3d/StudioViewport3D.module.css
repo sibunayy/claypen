@@ -19,6 +19,54 @@
   touch-action: none;
 }
 
+.warmupOverlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: var(--safe-bottom);
+  pointer-events: none;
+  opacity: 0.42;
+  transition: opacity 200ms ease-out;
+}
+
+.warmupHidden {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .warmupOverlay {
+    transition: none;
+  }
+}
+
+.warmupStage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.warmupShadow {
+  position: absolute;
+  width: 148px;
+  height: 32px;
+  top: 106px;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    var(--clay-floor-shadow) 0%,
+    transparent 72%
+  );
+  filter: blur(8px);
+}
+
+.warmupSvg {
+  position: relative;
+  display: block;
+}
+
 .errorBanner {
   position: absolute;
   left: 50%;

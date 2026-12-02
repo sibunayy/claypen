@@ -9,6 +9,11 @@ import { writeNormalAt } from './normals';
 export const CHUNK_SIZE = 16;
 
 /**
+ * 2.5 mm coarse first-pass voxel size so the first live 3D clay lands in minimal ms.
+ */
+export const COARSE_VOXEL_SIZE = 2.5;
+
+/**
  * 1.5 mm draft voxel size for interactive drags (~40–60 voxels across a 65 mm toy).
  */
 export const DRAFT_VOXEL_SIZE = 1.5;

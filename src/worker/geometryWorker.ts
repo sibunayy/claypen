@@ -17,6 +17,10 @@ const yieldToMacrotask = (): Promise<void> =>
 
 ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
   const msg = ev.data;
+  if (msg.type === 'warmup') {
+    ctx.postMessage({ type: 'ready', jobId: msg.jobId, generation: msg.generation }, []);
+    return;
+  }
   if (msg.type !== 'build') return;
 
   if (msg.generation < latestGeneration) {

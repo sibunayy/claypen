@@ -3,6 +3,11 @@ import { expect, test } from '@playwright/test';
 test('loads Live Split View, switches 2D|Split|3D, drags divider, and picks clay', async ({ page }) => {
   await page.goto('/');
 
+  // 3D pane must never be blank: warm-up silhouette or live clay must be visible within 800 ms
+  await expect(
+    page.locator('[data-testid="warmup-silhouette"], [data-testid="studio-pane"][data-clay-ready="true"]').first(),
+  ).toBeVisible({ timeout: 800 });
+
   const seg2d = page.getByRole('radio', { name: '2D', exact: true });
   const segSplit = page.getByRole('radio', { name: 'Split', exact: true });
   const seg3d = page.getByRole('radio', { name: '3D', exact: true });

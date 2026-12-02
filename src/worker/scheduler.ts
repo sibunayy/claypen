@@ -50,10 +50,18 @@ export class GeometryScheduler {
   private latestGeneration = 0;
   private activeJob: PendingJob | null = null;
   private queuedJob: PendingJob | null = null;
+  private onWarmupReady: (() => void) | null = null;
   private disposed = false;
 
   constructor(factory: WorkerFactory = createBrowserGeometryWorker) {
     this.factory = factory;
+  }
+
+  warmup(onReady?: () => void): void {
+    if (this.disposed) return;
+    this.onWarmupReady = onReady ?? null;
+    const w = this.ensureWorker();
+    w.postMessage({ type: 'warmup', jobId: 0, generation: 0 });
   }
 
   private ensureWorker(): WorkerLike {
@@ -119,6 +127,12 @@ export class GeometryScheduler {
 
   private handleMessage(msg: WorkerResponse): void {
     if (this.disposed) return;
+
+    if (msg.type === 'ready') {
+      this.onWarmupReady?.();
+      this.onWarmupReady = null;
+      return;
+    }
 
     const active = this.activeJob;
     this.activeJob = null;

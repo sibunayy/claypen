@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import { DRAFT_VOXEL_SIZE, FINAL_VOXEL_SIZE } from '../core/mesher/surfaceNets';
+import {
+  COARSE_VOXEL_SIZE,
+  DRAFT_VOXEL_SIZE,
+  FINAL_VOXEL_SIZE,
+} from '../core/mesher/surfaceNets';
 import { computeSceneBounds } from '../core/sdf/evaluate';
 import type { ScenePart } from '../core/sdf/types';
 import type { ClayFinishId } from '../store/uiStore';
@@ -19,6 +23,7 @@ export interface StudioControllerOptions {
   readonly initialFinish: ClayFinishId;
   readonly onPickPart: (partId: string | null) => void;
   readonly onError?: (message: string | null) => void;
+  readonly onFirstClay?: () => void;
 }
 
 interface CachedChunk {
@@ -26,9 +31,17 @@ interface CachedChunk {
   mesh: THREE.Mesh | null;
 }
 
+export interface StudioTimings {
+  workerReadyMs: number | null;
+  firstDraftMs: number | null;
+  firstCrispMs: number | null;
+  shaderCompileMs: number | null;
+}
+
 interface ClayPenDebugHandle {
   loseContext: () => void;
   restoreContext: () => void;
+  timings: StudioTimings;
 }
 
 declare global {
@@ -42,7 +55,17 @@ export class StudioController {
   private readonly container: HTMLElement;
   private readonly onPickPart: (partId: string | null) => void;
   private readonly onError?: (message: string | null) => void;
+  private readonly onFirstClay?: () => void;
   private readonly scheduler = new GeometryScheduler();
+  private readonly mountTime = performance.now();
+  private readonly timings: StudioTimings = {
+    workerReadyMs: null,
+    firstDraftMs: null,
+    firstCrispMs: null,
+    shaderCompileMs: null,
+  };
+  private firstClaySignaled = false;
+  private compileTimer: number | null = null;
 
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
@@ -98,7 +121,15 @@ export class StudioController {
     this.container = options.container;
     this.onPickPart = options.onPickPart;
     this.onError = options.onError;
+    this.onFirstClay = options.onFirstClay;
     this.currentFinish = options.initialFinish;
+
+    // Warm worker immediately so script fetch/parse overlaps Three.js setup
+    this.scheduler.warmup(() => {
+      if (this.timings.workerReadyMs === null) {
+        this.timings.workerReadyMs = Math.round(performance.now() - this.mountTime);
+      }
+    });
 
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
@@ -145,8 +176,17 @@ export class StudioController {
     this.rimLight.position.set(72, 48, -78);
     this.scene.add(this.rimLight);
 
-    // Procedural studio environment for clearcoat & subtle specular reflections
-    this.buildStudioEnvironment();
+    // Defer procedural PMREM + explicit shader compilation past first paint so
+    // the warm-up silhouette renders without a main-thread freeze.
+    this.compileTimer = window.setTimeout(() => {
+      this.compileTimer = null;
+      if (this.disposed || this.contextLost) return;
+      const t0 = performance.now();
+      this.buildStudioEnvironment();
+      this.renderer.compile(this.scene, this.camera);
+      this.timings.shaderCompileMs = Math.round(performance.now() - t0);
+      this.invalidate();
+    }, 0);
 
     // 100 × 100 mm shadow-catcher floor plane at Y = 0
     const groundGeo = new THREE.PlaneGeometry(100, 100);
@@ -298,12 +338,11 @@ export class StudioController {
     if (!import.meta.env.DEV) return;
     const gl = this.renderer.getContext();
     const ext = gl.getExtension('WEBGL_lose_context');
-    if (ext) {
-      window.__claypenDebug = {
-        loseContext: () => ext.loseContext(),
-        restoreContext: () => ext.restoreContext(),
-      };
-    }
+    window.__claypenDebug = {
+      loseContext: () => ext?.loseContext(),
+      restoreContext: () => ext?.restoreContext(),
+      timings: this.timings,
+    };
   }
 
   private bindEvents(): void {
@@ -351,7 +390,7 @@ export class StudioController {
     );
     this.fitCameraToClearArea();
 
-    const voxelSize = interactive ? DRAFT_VOXEL_SIZE : FINAL_VOXEL_SIZE;
+    const voxelSize = interactive ? COARSE_VOXEL_SIZE : FINAL_VOXEL_SIZE;
     if (this.settleTimer !== null) {
       window.clearTimeout(this.settleTimer);
       this.settleTimer = null;
@@ -363,24 +402,48 @@ export class StudioController {
       (res) => {
         this.onError?.(null);
         this.lastMeshedVoxelSize = voxelSize;
+        if (this.timings.firstDraftMs === null) {
+          this.timings.firstDraftMs = Math.round(performance.now() - this.mountTime);
+        }
         this.applyChunksResponse(res);
-        // Refine to crisp final resolution after draft is on screen
-        if (interactive && voxelSize === DRAFT_VOXEL_SIZE && !this.disposed) {
+
+        // Adaptive ladder: 2.5 mm coarse -> 1.5 mm draft -> 0.7 mm crisp final
+        if (interactive && voxelSize === COARSE_VOXEL_SIZE && !this.disposed) {
           this.settleTimer = window.setTimeout(() => {
             this.settleTimer = null;
             this.scheduler.schedule(
               this.currentParts,
-              FINAL_VOXEL_SIZE,
-              (finalRes) => {
+              DRAFT_VOXEL_SIZE,
+              (draftRes) => {
                 this.onError?.(null);
-                this.lastMeshedVoxelSize = FINAL_VOXEL_SIZE;
-                this.applyChunksResponse(finalRes);
+                this.lastMeshedVoxelSize = DRAFT_VOXEL_SIZE;
+                this.applyChunksResponse(draftRes);
+                if (!this.disposed) {
+                  this.settleTimer = window.setTimeout(() => {
+                    this.settleTimer = null;
+                    this.scheduler.schedule(
+                      this.currentParts,
+                      FINAL_VOXEL_SIZE,
+                      (finalRes) => {
+                        this.onError?.(null);
+                        this.lastMeshedVoxelSize = FINAL_VOXEL_SIZE;
+                        if (this.timings.firstCrispMs === null) {
+                          this.timings.firstCrispMs = Math.round(performance.now() - this.mountTime);
+                        }
+                        this.applyChunksResponse(finalRes);
+                      },
+                      (err) => {
+                        this.onError?.(err);
+                      },
+                    );
+                  }, 60);
+                }
               },
               (err) => {
                 this.onError?.(err);
               },
             );
-          }, 50);
+          }, 16);
         }
       },
       (err) => {
@@ -391,7 +454,7 @@ export class StudioController {
 
   retry(): void {
     if (this.currentParts.length > 0) {
-      this.setParts(this.currentParts, this.lastMeshedVoxelSize === DRAFT_VOXEL_SIZE);
+      this.setParts(this.currentParts, this.lastMeshedVoxelSize >= DRAFT_VOXEL_SIZE);
     }
   }
 
@@ -812,6 +875,10 @@ export class StudioController {
     }
 
     this.renderer.render(this.scene, this.camera);
+    if (!this.firstClaySignaled && this.clayGroup.children.length > 0) {
+      this.firstClaySignaled = true;
+      this.onFirstClay?.();
+    }
 
     if (needsMore) {
       this.invalidate();
@@ -827,6 +894,10 @@ export class StudioController {
     if (this.settleTimer !== null) {
       window.clearTimeout(this.settleTimer);
       this.settleTimer = null;
+    }
+    if (this.compileTimer !== null) {
+      window.clearTimeout(this.compileTimer);
+      this.compileTimer = null;
     }
     if (this.dprMediaQuery) {
       this.dprMediaQuery.removeEventListener('change', this.handleDprChange);
