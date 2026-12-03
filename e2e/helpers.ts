@@ -14,3 +14,14 @@ export async function skipOnboarding(page: Page): Promise<void> {
     }
   });
 }
+
+/**
+ * Types an exact Paint Opacity (percent) into the inspector slider's value pill. The default (45 %) is a
+ * calm glaze on purpose; pixel-counting specs want clearly saturated colour, so they raise it.
+ */
+export async function setPaintOpacity(page: Page, percent: number): Promise<void> {
+  await page.getByRole('button', { name: /^Opacity: .*Tap to type an exact value/ }).click();
+  const input = page.getByLabel('Opacity exact value');
+  await input.fill(String(percent));
+  await input.press('Enter');
+}

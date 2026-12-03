@@ -291,7 +291,7 @@ describe('Paint', () => {
     }
     for (let i = 1; i < alphas.length; i++) expect(alphas[i]!).toBeGreaterThanOrEqual(alphas[i - 1]!);
     expect(alphas[0]!).toBeGreaterThan(0);
-    expect(alphas[0]!).toBeLessThan(0.5); // one dab is never an instant 100 % stamp
+    expect(alphas[0]!).toBeLessThan(0.6); // one dab is never an instant stamp of the full 0.9 ceiling
     expect(alphas[alphas.length - 1]!).toBeLessThanOrEqual(0.9 + 1e-9);
 
     const c1 = rig.mesh.colors[centreVertex * 3 + 2]!;

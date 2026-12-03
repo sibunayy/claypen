@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { skipOnboarding } from './helpers';
+import { setPaintOpacity, skipOnboarding } from './helpers';
 
 /** Console errors / warnings / page errors per page, collected from before the first navigation. */
 const problems = new WeakMap<Page, string[]>();
@@ -150,6 +150,7 @@ test('Paint shows on the clay and stays on it when the part moves (colour lives 
   await tool(page, 'Paint').click();
   await expect(page.getByTestId('paint-section')).toBeVisible();
   await page.getByRole('radio', { name: 'Paint Sky Clay' }).click();
+  await setPaintOpacity(page, 90);
   await sweep(page, -12);
   await sweep(page, 14);
   await expect(undoBtn(page)).toHaveAttribute('title', 'Undo Paint');

@@ -17,6 +17,8 @@ export function PaintSection() {
   const brushSoftness = useUIStore((s) => s.brushSoftness);
   const sculptMirrorX = useUIStore((s) => s.sculptMirrorX);
   const paintColour = useUIStore((s) => s.paintColour);
+  const paintOpacity = useUIStore((s) => s.paintOpacity);
+  const setPaintOpacity = useUIStore((s) => s.setPaintOpacity);
   const setBrushRadius = useUIStore((s) => s.setBrushRadius);
   const setBrushSoftness = useUIStore((s) => s.setBrushSoftness);
   const setSculptMirrorX = useUIStore((s) => s.setSculptMirrorX);
@@ -48,6 +50,17 @@ export function PaintSection() {
           step={0.5}
           unit="mm"
           onLiveChange={setBrushRadius}
+          onCommit={noop}
+        />
+        <ClaySlider
+          label="Opacity"
+          value={paintOpacity * 100}
+          min={2}
+          max={100}
+          step={1}
+          decimals={0}
+          formatValue={(v) => `${Math.round(v)}%`}
+          onLiveChange={(v) => setPaintOpacity(v / 100)}
           onCommit={noop}
         />
         <ClaySlider

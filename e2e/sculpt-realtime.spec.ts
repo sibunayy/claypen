@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { skipOnboarding } from './helpers';
+import { setPaintOpacity, skipOnboarding } from './helpers';
 
 // Real-time direct sculpting / painting: continuous drags (not just taps) on iPad Safari (WebKit),
 // camera-perspective Grab, Apple-Pencil-style pointer streams, orbit on empty space, and the CPU
@@ -220,6 +220,7 @@ test('a continuous Paint drag lays an unbroken colour stroke and undoes cleanly'
   await open3D(page);
   await tool(page, 'Paint').click();
   await page.getByRole('radio', { name: 'Paint Sky Clay' }).click();
+  await setPaintOpacity(page, 90);
   const clip = await region(page);
   const [cx, cy] = await clayCentre(page);
   const before = await paintBands(page, clip, 6);
@@ -380,6 +381,7 @@ test('Apple Pencil and a finger can both paint a continuous stroke (pressure-mod
   await open3D(page);
   await tool(page, 'Paint').click();
   await page.getByRole('radio', { name: 'Paint Sky Clay' }).click();
+  await setPaintOpacity(page, 90);
   const clip = await region(page);
   const [cx, cy] = await clayCentre(page);
   const before = (await paintBands(page, clip, 6)).reduce((a, b) => a + b, 0);

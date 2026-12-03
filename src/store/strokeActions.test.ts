@@ -200,6 +200,8 @@ describe('3D brush UI state', () => {
 
   it('has the specified defaults', () => {
     const s = useUIStore.getInitialState();
+    expect(s.brushStrength).toBe(0.35);
+    expect(s.paintOpacity).toBe(0.45);
     expect(s.brushSoftness).toBe(0.65);
     expect(s.grooveWidth).toBe(3.5);
     expect(s.grooveDepth).toBe(2.5);
@@ -222,7 +224,11 @@ describe('3D brush UI state', () => {
     s.setBrushStrength(9);
     expect(useUIStore.getState().brushStrength).toBe(1);
     s.setBrushStrength(0);
-    expect(useUIStore.getState().brushStrength).toBe(0.1);
+    expect(useUIStore.getState().brushStrength).toBe(0.02);
+    s.setPaintOpacity(9);
+    expect(useUIStore.getState().paintOpacity).toBe(1);
+    s.setPaintOpacity(0);
+    expect(useUIStore.getState().paintOpacity).toBe(0.02);
     s.setBrushSoftness(5);
     expect(useUIStore.getState().brushSoftness).toBe(1);
     s.setBrushSoftness(-1);

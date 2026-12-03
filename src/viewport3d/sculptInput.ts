@@ -47,7 +47,6 @@ export const GROOVE_MIN_SPACING_MM = 1.2;
 /** A second finger inside this window of a touch stroke starting rolls the stroke back. */
 export const ACCIDENT_CANCEL_MS = 120;
 const MAX_STEPS_PER_SAMPLE = 12;
-const PAINT_OPACITY = 0.9;
 
 export interface SurfaceHit {
   readonly point: Vec3;
@@ -79,6 +78,8 @@ export interface BrushSettings {
   readonly grooveProfile: GrooveProfileId;
   readonly mirrorX: boolean;
   readonly paintColour: string;
+  /** Paint Opacity slider (0.02..1): the colour ceiling of one stroke before pressure scaling. */
+  readonly paintOpacity: number;
 }
 
 /** One part prepared for direct editing: its live mesh, caches and world ↔ local mapping. */
@@ -125,9 +126,54 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-/** Pen pressure → strength multiplier, strictly clamped so hard presses never blow up the mesh. */
+/** Calm constant intensity for fingers and mice (they report no real pressure): half of a firm Pencil press. */
+export const TOUCH_INTENSITY = 0.5;
+
+/**
+ * Apple Pencil pressure (0..1) → intensity multiplier (0.04..1). A gentle exponential curve in the
+ * spirit of Nomad / Procreate: a feather-light touch (0.1) is ~0.05, a medium press (0.5) ~0.26 and
+ * only a firm press (≥ 0.9) approaches 1. Strictly clamped, so a slam can never exceed 1.
+ */
 export function pressureStrengthFactor(pressure: number): number {
-  return clamp(0.45 + 0.7 * pressure, 0.45, 1.15);
+  const p = Number.isFinite(pressure) ? clamp(pressure, 0, 1) : 0;
+  return 0.04 + 0.96 * Math.pow(p, 2.1);
+}
+
+/** Perceptual response of the Strength slider (0..1): the low end is dense, so 20 % is genuinely gentle. */
+export function strengthResponse(strength: number): number {
+  return Math.pow(clamp(strength, 0, 1), 1.5);
+}
+
+/** True when a sample carries real Apple Pencil pressure (a pen reporting 0 is treated like a finger). */
+function hasPenPressure(sample: Pick<InputSample, 'pointerType' | 'pressure'>): boolean {
+  return sample.pointerType === 'pen' && sample.pressure > 0;
+}
+
+/** Brush intensity multiplier for a sample: the pressure curve for a Pencil, a calm constant otherwise. */
+export function inputIntensity(sample: Pick<InputSample, 'pointerType' | 'pressure'>): number {
+  return hasPenPressure(sample) ? pressureStrengthFactor(sample.pressure) : TOUCH_INTENSITY;
+}
+
+/**
+ * Paint colour ceiling for one stroke: the Opacity slider scaled by pressure. A firm Pencil press lays
+ * down ~the full Opacity, a feather-light one only a ~20 % glaze of it; fingers / mice use it as is.
+ */
+export function paintCeiling(opacity: number, sample: Pick<InputSample, 'pointerType' | 'pressure'>): number {
+  const o = clamp(opacity, 0, 1);
+  return hasPenPressure(sample) ? o * (0.15 + 0.85 * pressureStrengthFactor(sample.pressure)) : o;
+}
+
+/** Groove depth multiplier: a Pencil presses deeper the harder it is pushed; fingers / mice use 0.7. */
+export function grooveIntensity(sample: Pick<InputSample, 'pointerType' | 'pressure'>): number {
+  return hasPenPressure(sample) ? 0.2 + 0.8 * pressureStrengthFactor(sample.pressure) : 0.7;
+}
+
+/**
+ * How much of the pointer drag a Grab carries the clay along (0.1..1): the lowest Strength nudges
+ * delicately, a firm press at high Strength follows the drag one-to-one.
+ */
+export function grabFollow(strength: number, intensity: number): number {
+  return clamp(0.1 + 0.9 * Math.sqrt(clamp(strength, 0, 1)) * (0.5 + 0.5 * clamp(intensity, 0, 1)), 0.1, 1);
 }
 
 /** Pen tilt (degrees, ±90) → radius multiplier: a leaning Pencil paints a slightly wider brush. */
@@ -136,17 +182,17 @@ export function tiltRadiusFactor(tiltX: number, tiltY: number): number {
   return clamp(1 + tiltMag * 0.3, 1.0, 1.3);
 }
 
-/** Radius and strength after Apple Pencil pressure / tilt (mice and fingers pass through unchanged). */
+/**
+ * Radius and kernel strength for a sample: the Strength slider through its perceptual curve, times the
+ * Pencil pressure curve (or the calm finger / mouse constant). A leaning Pencil widens the radius.
+ */
 export function effectiveBrush(
   base: BrushSettings,
   sample: Pick<InputSample, 'pointerType' | 'pressure' | 'tiltX' | 'tiltY'>,
 ): { radius: number; strength: number } {
-  if (sample.pointerType !== 'pen' || !(sample.pressure > 0)) {
-    return { radius: base.radius, strength: base.strength };
-  }
   return {
-    radius: base.radius * tiltRadiusFactor(sample.tiltX, sample.tiltY),
-    strength: base.strength * pressureStrengthFactor(sample.pressure),
+    radius: sample.pointerType === 'pen' ? base.radius * tiltRadiusFactor(sample.tiltX, sample.tiltY) : base.radius,
+    strength: strengthResponse(base.strength) * inputIntensity(sample),
   };
 }
 
@@ -194,6 +240,7 @@ export function readBrushSettings(): BrushSettings {
     grooveProfile: ui.grooveProfile,
     mirrorX: ui.sculptMirrorX,
     paintColour: ui.paintColour,
+    paintOpacity: ui.paintOpacity,
   };
 }
 
@@ -314,8 +361,18 @@ export class SculptInput {
       if (!next) continue;
       const eff = effectiveBrush(settings, sample);
       const spacing = STAMP_SPACING_FRACTION * (tool === 'groove' ? settings.grooveWidth * 0.5 : eff.radius);
+      // Distance-based stamping: a slow drag delivers many tiny moves (a Pencil reports at 240 Hz), and
+      // dabbing every one of them would pile up ~10x the intended strength. Wait until the brush has
+      // travelled a full spacing, so the clay builds per distance covered, not per event received.
+      const travelled = dist(last, next);
+      if (travelled < spacing) continue;
       const lastClient = this.lastClient;
-      const chord = interpolateStrokeSteps(last, next, spacing, MAX_STEPS_PER_SAMPLE);
+      const chord = interpolateStrokeSteps(
+        last,
+        next,
+        travelled / Math.max(1, Math.round(travelled / spacing)),
+        MAX_STEPS_PER_SAMPLE,
+      );
       let from = last;
       for (let k = 0; k < chord.length; k++) {
         let p: Vec3 = chord[k]!;
@@ -431,7 +488,7 @@ export class SculptInput {
             localA,
             localB,
             target.localRadius(s.grooveWidth * 0.5),
-            1,
+            grooveIntensity(sample),
             target.localRadius(s.grooveDepth),
             s.grooveProfile,
             camLocal,
@@ -441,10 +498,7 @@ export class SculptInput {
         }
         case 'paint': {
           const rgb = hexToRgb(s.paintColour) ?? [0.24, 0.42, 0.51];
-          const opacity =
-            sample.pointerType === 'pen' && sample.pressure > 0
-              ? clamp((PAINT_OPACITY * pressureStrengthFactor(sample.pressure)) / 1.15, 0.2, PAINT_OPACITY)
-              : PAINT_OPACITY;
+          const opacity = paintCeiling(s.paintOpacity, sample);
           applyPaintDab(
             target.mesh,
             target.grid,
@@ -483,7 +537,7 @@ export class SculptInput {
       target.grid,
       target.toLocalPoint(hit.point, this.twinSide),
       target.localRadius(eff.radius),
-      Math.min(1, 0.5 + eff.strength),
+      grabFollow(s.strength, inputIntensity(sample)),
       mirrorToo ? target.toLocalPoint(reflectPoint(hit.point), false) : null,
     );
   }

@@ -12,8 +12,16 @@ import { querySphereVertices, updateMovedVertices, type SpatialGrid } from './sp
 export type V3 = readonly [number, number, number];
 export type CreaseProfile = 'v' | 'u';
 
-/** Pull / Push displacement per dab, as a fraction of the brush radius at full strength. */
-const PULL_PUSH_GAIN = 0.1;
+/**
+ * Pull / Push displacement per dab, as a fraction of the brush radius at full kernel strength. Calibrated
+ * with the controller's strength curve (`strength^1.5 × pressure curve`): a stroke stamps ~5 overlapping
+ * dabs over each vertex (spacing 0.2 × radius, quartic falloff), so a default-strength medium-pressure
+ * Pencil stroke builds a ~8 % of radius ridge, a firm press ~25 %, a full-strength firm press tops out at
+ * ~0.8 radius (soft saturation below), and the lowest Strength with a feather touch stays far below 0.01 mm.
+ */
+const PULL_PUSH_GAIN = 0.35;
+/** Soft ceiling of a single Pull / Push dab (fraction of the brush radius). */
+const PULL_PUSH_SATURATION = 0.15;
 /** At grazing silhouettes the displacement direction leans this far toward the camera. */
 const GRAZING_CAMERA_BLEND = 0.15;
 /** `dot(normal, camera)` below this counts as grazing. */
@@ -23,10 +31,14 @@ const FACING_MIN_DOT = 0.05;
 /** Taubin smoothing: shrink step, then the slightly stronger inflate step. */
 const TAUBIN_LAMBDA = 0.45;
 const TAUBIN_MU = -0.47;
-/** One Taubin pair only removes ~15 % of a spike, so a dab is boosted to feel responsive under a Pencil. */
-const SMOOTH_GAIN = 1.8;
+/**
+ * One Taubin pair only removes ~15 % of a spike, so a dab is boosted. Calibrated for the gentler
+ * strength curve: a default finger stroke relaxes a bump by ~half per pass, the lowest Strength
+ * barely moves anything, and only a firm high-strength press smooths decisively.
+ */
+const SMOOTH_GAIN = 3;
 /** How much of a stroke's remaining coverage one full-strength dab fills in. */
-const PAINT_BUILDUP = 0.45;
+const PAINT_BUILDUP = 0.6;
 
 // ---------------------------------------------------------------------------
 // Shared scratch (kernels never allocate per vertex)
@@ -207,7 +219,10 @@ export function applyPullPushDab(
   if (kept === 0) return 0;
   blendGrazing(_n, cameraDirLocal);
 
-  const amount = sign * strength * brushRadius * PULL_PUSH_GAIN;
+  // Linear for gentle touches, softly saturating so a full-strength firm press tops out at ~0.15 radius
+  // per dab (~0.8 radius per pass) instead of driving the clay through the model.
+  const perDab = strength * PULL_PUSH_GAIN;
+  const amount = sign * brushRadius * PULL_PUSH_SATURATION * Math.tanh(perDab / PULL_PUSH_SATURATION);
   const planar = sign > 0 ? 0.35 * strength : 0;
   const p = mesh.positions;
   let moved = 0;
@@ -550,7 +565,7 @@ const _init: [number, number, number] = [0, 0, 0];
 
 /**
  * One Paint dab with natural stroke-alpha accumulation. `strokeAlphaMap` (one per stroke) holds
- * each vertex's coverage so far; a dab raises it by `(1 − prev) · dabAlpha · 0.45` up to `opacity`,
+ * each vertex's coverage so far; a dab raises it by `(1 − prev) · dabAlpha · 0.6` up to `opacity`,
  * and the colour is `lerp(colour at stroke start, target, coverage)`. A drag therefore builds soft,
  * even coverage (no stamp blotches, no instant 100 %), and a new stroke glazes on top of the last.
  * `softness` 0 = crisp edge … 1 = broad airbrush feather. Returns vertices painted.

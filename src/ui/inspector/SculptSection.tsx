@@ -105,9 +105,9 @@ export function SculptSection({ tool }: { tool: SculptBrushId }) {
           <ClaySlider
             label="Strength"
             value={brushStrength * 100}
-            min={10}
+            min={2}
             max={100}
-            step={5}
+            step={1}
             decimals={0}
             formatValue={(v) => `${Math.round(v)}%`}
             onLiveChange={(v) => setBrushStrength(v / 100)}

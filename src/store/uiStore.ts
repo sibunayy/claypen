@@ -95,7 +95,8 @@ export function isGizmoTool3D(tool: Tool3DId): boolean {
 }
 
 export const BRUSH_RADIUS_RANGE = { min: 2, max: 28 } as const;
-export const BRUSH_STRENGTH_RANGE = { min: 0.1, max: 1.0 } as const;
+export const BRUSH_STRENGTH_RANGE = { min: 0.02, max: 1.0 } as const;
+export const PAINT_OPACITY_RANGE = { min: 0.02, max: 1.0 } as const;
 export const BRUSH_SOFTNESS_RANGE = { min: 0, max: 1.0 } as const;
 export const GROOVE_WIDTH_RANGE = { min: 1.5, max: 12 } as const;
 export const GROOVE_DEPTH_RANGE = { min: 0.8, max: 8 } as const;
@@ -132,8 +133,10 @@ export interface UIState {
   previousTool3D: Tool3DId;
   /** Brush radius in mm (2..28). */
   brushRadius: number;
-  /** Brush strength (0.1..1.0). */
+  /** Brush strength (0.02..1.0), shaped by a perceptual curve in the stroke engine. */
   brushStrength: number;
+  /** Paint opacity (0.02..1.0): the colour ceiling of one stroke before pressure scaling. */
+  paintOpacity: number;
   /** Paint softness (0 crisp .. 1 fully feathered). */
   brushSoftness: number;
   grooveWidth: number;
@@ -211,6 +214,7 @@ export interface UIState {
   /** Adds `delta` mm to the brush radius, clamped to 2..28 (`[` / `]` shortcuts). */
   adjustBrushRadius: (delta: number) => void;
   setBrushStrength: (strength: number) => void;
+  setPaintOpacity: (opacity: number) => void;
   setBrushSoftness: (softness: number) => void;
   setGrooveWidth: (width: number) => void;
   setGrooveDepth: (depth: number) => void;
@@ -279,7 +283,8 @@ export const useUIStore = create<UIState>((set, get) => ({
   activeTool3D: 'select',
   previousTool3D: 'pull',
   brushRadius: 10,
-  brushStrength: 0.55,
+  brushStrength: 0.35,
+  paintOpacity: 0.45,
   brushSoftness: 0.65,
   grooveWidth: 3.5,
   grooveDepth: 2.5,
@@ -388,6 +393,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   adjustBrushRadius: (delta) =>
     set((s) => ({ brushRadius: clampRange(s.brushRadius + delta, BRUSH_RADIUS_RANGE) })),
   setBrushStrength: (strength) => set({ brushStrength: clampRange(strength, BRUSH_STRENGTH_RANGE) }),
+  setPaintOpacity: (opacity) => set({ paintOpacity: clampRange(opacity, PAINT_OPACITY_RANGE) }),
   setBrushSoftness: (softness) => set({ brushSoftness: clampRange(softness, BRUSH_SOFTNESS_RANGE) }),
   setGrooveWidth: (width) => set({ grooveWidth: clampRange(width, GROOVE_WIDTH_RANGE) }),
   setGrooveDepth: (depth) => set({ grooveDepth: clampRange(depth, GROOVE_DEPTH_RANGE) }),
