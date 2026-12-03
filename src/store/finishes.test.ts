@@ -76,6 +76,16 @@ describe('clay finishes', () => {
     }
   });
 
+  it('Clay MatCap is a matcap finish with a true-colour (identity) transform', () => {
+    const spec = FINISH_PRESETS.sculptClay;
+    expect(spec.shading).toBe('matcap');
+    expect(spec.label).toBe('Clay MatCap');
+    expect(spec.baseColorHex).toBe('#FFFFFF');
+    expect(spec.swatchHex).toBe(rgbToHex(finishColour('sculptClay', CLAY)));
+    for (const c of Object.values(SAMPLES)) expect(dist(finishColour('sculptClay', c), c)).toBeLessThan(1e-9);
+    for (const id of IDS) expect(FINISH_PRESETS[id].shading).toBe('pbr');
+  });
+
   it('converts sRGB to linear for vertex colours', () => {
     expect(srgbToLinear(0)).toBe(0);
     expect(srgbToLinear(1)).toBeCloseTo(1, 9);

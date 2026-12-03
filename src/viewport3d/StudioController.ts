@@ -1,24 +1,22 @@
 import * as THREE from 'three';
-import {
-  COARSE_VOXEL_SIZE,
-  DRAFT_VOXEL_SIZE,
-  FINAL_VOXEL_SIZE,
-} from '../core/mesher/surfaceNets';
-import type { AABB } from '../core/sdf/aabb';
-import { computeSceneBounds, type WorldBounds } from '../core/sdf/bounds';
+import type { WorldBounds } from '../core/sdf/bounds';
 import {
   getPartWorldBounds,
   getSelectionCentroid,
   getSelectionDescendants,
   getSelectionWorldBounds,
   getTransformableSelection,
+  isEffectivelyLocked,
   isEffectivelyVisible,
 } from '../core/document/hierarchy';
-import { EMPTY_PAINT_FIELD, type PaintFieldData } from '../core/sdf/paintField';
-import { EMPTY_SCULPT_FIELD, type SculptFieldData } from '../core/sdf/sculptTypes';
+import { isMeshAssetShape } from '../core/sdf/importedMesh';
 import type { ScenePart } from '../core/sdf/types';
+import { getPart } from '../core/document/document';
+import { remeshTargetIds, sliceTargetIds } from '../core/document/editTargets';
 import type { Vec3 } from '../core/geometry/transforms';
-import { FINISH_PRESETS, srgbToLinear, finishColour } from '../store/finishes';
+import type { EditableMesh } from '../core/mesh/editableMesh';
+import { sliceMeshByPlane } from '../core/mesh/sliceMesh';
+import { commitSliceResults, type SlicedPart } from '../store/meshUndo';
 import { useDocumentStore } from '../store/documentStore';
 import {
   isGizmoTool3D,
@@ -27,17 +25,12 @@ import {
   type ClayFinishId,
   type GizmoMode,
 } from '../store/uiStore';
-import { hasAsset, subscribeAssets, syncAssetsToWorker } from '../assets/assetStore';
+import { getAsset, hasAsset, subscribeAssets, syncAssetsToWorker } from '../assets/assetStore';
 import { documentToSceneParts } from '../core/document/toSceneParts';
-import { getPrintSettings } from '../core/document/types';
+import { getPrintSettings, type ClayDocument } from '../core/document/types';
 import type { PrintReport } from '../core/print/printChecker';
 import { importStlBuffer as importStlIntoDocument, type ImportOutcome } from '../io/importFile';
-import type {
-  ChunksResponse,
-  ExportFormatId,
-  PrintReportResponse,
-  TransferredChunk,
-} from '../worker/protocol';
+import type { ExportFormatId, PrintReportResponse } from '../worker/protocol';
 import { GeometryScheduler, type ExportJob } from '../worker/scheduler';
 import {
   CAMERA_EASE_MS,
@@ -52,7 +45,8 @@ import {
 } from './cameraPresets';
 import { buildGhostGroup, disposeGhostGroup } from './cutOutGhost';
 import { Gizmo3D, type GizmoHost } from './gizmo3d';
-import { applyFinishToMaterial, createClayMaterial } from './materials';
+import { isMatcapFinish } from './materials';
+import { MeshSceneManager, type PartHit, type PartRenderEntry } from './MeshSceneManager';
 import { HoverRing } from './hoverRing';
 import { PointerRouter, type RouterHost } from './pointerRouter';
 import {
@@ -62,10 +56,26 @@ import {
   type BrushSettings,
   type BrushToolId,
   type StrokeHost,
+  type BrushHit,
   type SurfaceHit,
 } from './sculptInput';
 import { PrintOverlay3D } from './printOverlay3d';
 import { SnapGuides3D } from './snapGuides3d';
+import { PipeHandles3D } from './pipeHandles3d';
+import { PipeInput, selectedEditablePipeId, type PipeHost } from './pipeInput';
+import { buildCutPlane, planeToLocal, SliceGesture, type SliceDraft } from './sliceInput';
+
+/** What a finished Voxel Remesh hands back to the UI (the store commits it as one undo step). */
+export interface RemeshOutcome {
+  /** The parts that were fused (and will be replaced). */
+  readonly targetIds: readonly string[];
+  /** Fused WORLD-space mesh; `null` when there was nothing to fuse. */
+  readonly mesh: EditableMesh | null;
+  readonly requestedVoxelSizeMm: number;
+  /** Voxel size really used (larger than requested when the grid would not fit in memory). */
+  readonly voxelSizeMm: number;
+  readonly triangleCount: number;
+}
 
 /** Options for `StudioController.runExport`. */
 export interface RunExportOptions {
@@ -76,8 +86,8 @@ export interface RunExportOptions {
 const PREVIEW_BACKGROUND_TOP = '#ECEAE6';
 const PREVIEW_BACKGROUND_BOTTOM = '#D9D6D1';
 
-/** Pause after a stroke ends before the crisp (0.7 mm) rebuild heals chunk borders. */
-const FINALIZE_DEBOUNCE_MS = 60;
+/** PBR key-light shadow map edge (iPad GPU budget; the soft PCF radius hides the lower res). */
+const SHADOW_MAP_SIZE = 1024;
 
 export interface ViewportInsets {
   readonly top: number;
@@ -95,23 +105,16 @@ export interface StudioControllerOptions {
   readonly onFirstClay?: () => void;
 }
 
-export interface SetPartsOptions {
-  /** Re-fit the camera to the new clay. Defaults to true only for the very first call. */
+export interface SyncDocumentOptions {
+  /** Re-fit the camera to the new clay. Defaults to false; the first mount passes true. */
   readonly reframe?: boolean;
-  /** Document sculpt displacement field (kept for every later build until replaced). */
-  readonly sculptField?: SculptFieldData;
-  /** Document volumetric paint strokes (kept for every later build until replaced). */
-  readonly paintField?: PaintFieldData;
-}
-
-interface CachedChunk {
-  readonly data: TransferredChunk;
-  mesh: THREE.Mesh | null;
 }
 
 export interface StudioTimings {
   workerReadyMs: number | null;
+  /** Mount → first clay compiled into GPU parts (the direct mesh engine: a few ms). */
   firstDraftMs: number | null;
+  /** Kept for the debug handle; equals `firstDraftMs` now that there is no refinement ladder. */
   firstCrispMs: number | null;
   shaderCompileMs: number | null;
 }
@@ -126,6 +129,19 @@ interface ClayPenStudioDebug {
   toClient: (world: readonly [number, number, number]) => [number, number];
   gizmoPivot: () => readonly [number, number, number] | null;
   projection: () => CameraProjection;
+  /** World bounds [minX, minY, minZ, maxX, maxY, maxZ] of a part's live mesh, or null. */
+  partBounds: (partId: string) => readonly number[] | null;
+  /** Per-frame CPU cost of brush edits since the last reset (e2e performance gate). */
+  strokeStats: () => { count: number; avgMs: number; maxMs: number };
+  resetStrokeStats: () => void;
+  /** Every document part (id, shape, cut-out flag, triangle count of its live mesh) for e2e checks. */
+  partList: () => Array<{ id: string; shape: string; cutOut: boolean; triangles: number; mirrored: boolean }>;
+  /** Client position of each knot handle of the selected pipe (empty when none are shown). */
+  pipeKnotClientPositions: () => Array<[number, number]>;
+  /** Number of knot handles currently shown for the selected pipe. */
+  pipeHandleKnots: () => number;
+  /** Ids of the selected parts / groups. */
+  selection: () => string[];
 }
 
 declare global {
@@ -133,13 +149,6 @@ declare global {
     __claypenDebug?: ClayPenDebugHandle;
     __claypenStudio?: ClayPenStudioDebug;
   }
-}
-
-function sameStringList(a: readonly string[], b: readonly string[]): boolean {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
 }
 
 export class StudioController {
@@ -167,7 +176,8 @@ export class StudioController {
   private projectionMode: CameraProjection = 'perspective';
   private readonly fovDeg = CAMERA_FOV_DEG;
   private clayGroup: THREE.Group;
-  private material: THREE.MeshPhysicalMaterial;
+  /** Per-part GPU meshes: the live renderer (no worker, no voxel rebuild on edits). */
+  private readonly parts: MeshSceneManager;
   private keyLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private rimLight: THREE.DirectionalLight;
@@ -178,17 +188,10 @@ export class StudioController {
   private contactTex: THREE.CanvasTexture | null = null;
   private envRT: THREE.WebGLRenderTarget | null = null;
 
-  /** Live chunk meshes keyed by stable `"cx,cy,cz"` so patches replace / remove in place. */
-  private cachedChunks = new Map<string, CachedChunk>();
-  private partIdTable: readonly string[] = [];
-  private currentSculpt: SculptFieldData = EMPTY_SCULPT_FIELD;
-  private currentPaint: PaintFieldData = EMPTY_PAINT_FIELD;
   private currentFinish: ClayFinishId;
   private pickedPartId: string | null = null;
-  private currentParts: readonly ScenePart[] = [];
-  private lastMeshedVoxelSize: number = DRAFT_VOXEL_SIZE;
-  /** True until the first clay has been framed; later edits never move the camera. */
-  private framing = true;
+  /** The document last synced (re-synced when a late asset arrives or on retry). */
+  private currentDoc: ClayDocument | null = null;
   private ghostParts: readonly ScenePart[] = [];
   private ghostGroup: THREE.Group | null = null;
 
@@ -197,15 +200,13 @@ export class StudioController {
   private readonly input: PointerRouter;
   private ring: HoverRing | null = null;
   private snapGuides: SnapGuides3D | null = null;
+  private pipeHandles: PipeHandles3D | null = null;
+  private readonly slice = new SliceGesture();
   private printOverlay: PrintOverlay3D | null = null;
   private unsubscribeAssets: (() => void) | null = null;
   private gizmo: Gizmo3D | null = null;
   private gizmoIds: readonly string[] = [];
   private gizmoPivotWorld: Vec3 | null = null;
-  private pickList: THREE.Mesh[] | null = null;
-  private finalizeTimer: number | null = null;
-  /** Voxel size of the latest requested full build — patches MUST use the same grid. */
-  private patchVoxelSize: number = DRAFT_VOXEL_SIZE;
   private readonly _raycaster = new THREE.Raycaster();
   private readonly _ndc = new THREE.Vector2();
   private readonly _normal = new THREE.Vector3();
@@ -214,9 +215,21 @@ export class StudioController {
   private readonly _right = new THREE.Vector3();
   private readonly _up = new THREE.Vector3();
 
+  /** Parts the brushes must skip: locked parts (hierarchy-aware) and Cut Outs (shown as ghosts). */
+  private brushBlocked: ReadonlySet<string> = new Set();
+  private readonly brushAccept = (entry: PartRenderEntry): boolean =>
+    entry.operation !== 'subtract' && !this.brushBlocked.has(entry.partId);
+  /** True while `tick` drains stroke samples: edits made then are rendered by that same frame. */
+  private inFrame = false;
+  /** CPU cost of the brush work per frame (kernels + attribute upload; not GPU time). */
+  private readonly strokeStats = { count: 0, totalMs: 0, maxMs: 0 };
+
   private readonly strokeHost: StrokeHost = {
-    raycast: (x, y) => this.raycastSurface(x, y),
-    dragPoint: (x, y, through) => this.dragPoint(x, y, through),
+    raycast: (x, y, partId) => this.raycastBrush(x, y, partId),
+    planePoint: (x, y, through) => this.dragPoint(x, y, through),
+    cameraDir: () => this.cameraDirToward(),
+    acquire: (partId) => this.parts.createSculptTarget(partId),
+    adopt: (partId, shape, params) => this.parts.adoptCommittedMesh(partId, shape, params),
     onStrokeStart: () => this.beginStroke(),
     onStrokeEnd: () => this.endStroke(),
     onCursor: (hit, settings, tool) => {
@@ -233,6 +246,7 @@ export class StudioController {
     openPartMenuAt: (x, y) => this.openPartMenuAt(x, y),
     showHover: (x, y, tool) => this.showHover(x, y, tool),
     hideHover: () => this.hideHover(),
+    requestFrame: () => this.invalidate(),
     gizmoHitTest: (x, y) =>
       this.gizmo?.hitTest(x, y, this.camera, this.canvas.getBoundingClientRect()) ?? false,
     gizmoDragStart: (x, y) =>
@@ -243,7 +257,51 @@ export class StudioController {
       this.gizmo?.endDrag(commit);
       this.snapGuides?.clear();
     },
+    sliceBegin: (x, y) => this.slice.begin(x, y),
+    sliceMove: (x, y) => this.slice.move(x, y),
+    sliceEnd: (commit) => this.finishSlice(commit),
+    pipeKnotBegin: (x, y) => this.pipe.beginKnot(x, y),
+    pipeKnotMove: (x, y) => this.pipe.moveKnot(x, y),
+    pipeKnotEnd: (commit) => this.pipe.endKnot(commit),
+    pipeDrawBegin: (x, y) => this.pipe.beginDraw(x, y),
+    pipeDrawMove: (x, y) => this.pipe.moveDraw(x, y),
+    pipeDrawEnd: (commit) => {
+      this.pipe.endDraw(commit);
+    },
   };
+
+  /** Pipe tool: raycasts / planes / matrices the pure `PipeInput` needs. */
+  private readonly pipeHost: PipeHost = {
+    surfaceAt: (x, y) => {
+      const ray = this.pointerRay(x, y);
+      if (!ray) return null;
+      const hit = this.parts.raycastAll(ray.origin, ray.dir, (e) => e.operation !== 'subtract');
+      return hit ? { point: hit.pointWorld, normal: hit.normalWorld } : null;
+    },
+    planePoint: (x, y, through) => this.dragPoint(x, y, through),
+    orbitTarget: () => [this.target.x, this.target.y, this.target.z],
+    showPreview: (points, r0, r1) => {
+      this.pipeHandles?.setPreview(points, r0, r1);
+    },
+    localToWorld: (id, p) => {
+      const entry = this.parts.getEntry(id);
+      if (!entry) return null;
+      this._point.set(p[0], p[1], p[2]).applyMatrix4(entry.mesh.matrix);
+      return [this._point.x, this._point.y, this._point.z];
+    },
+    worldToLocal: (id, p) => {
+      const entry = this.parts.getEntry(id);
+      if (!entry) return null;
+      this._invMatrix.copy(entry.mesh.matrix).invert();
+      this._point.set(p[0], p[1], p[2]).applyMatrix4(this._invMatrix);
+      return [this._point.x, this._point.y, this._point.z];
+    },
+    hitKnot: (_id, x, y) =>
+      this.pipeHandles?.hitTest(x, y, this.camera, this.canvas.getBoundingClientRect()) ?? -1,
+    invalidate: () => this.invalidate(),
+  };
+  private readonly pipe = new PipeInput(this.pipeHost);
+  private readonly _invMatrix = new THREE.Matrix4();
 
   private readonly gizmoHost: GizmoHost = {
     selectionBounds: () => {
@@ -304,7 +362,6 @@ export class StudioController {
   private disposed = false;
   private resizeObserver: ResizeObserver;
   private dprMediaQuery: MediaQueryList | null = null;
-  private settleTimer: number | null = null;
   private cameraAnim: {
     readonly startTheta: number;
     readonly startPhi: number;
@@ -352,13 +409,14 @@ export class StudioController {
 
     this.clayGroup = new THREE.Group();
     this.scene.add(this.clayGroup);
-    this.material = createClayMaterial(this.currentFinish);
+    this.parts = new MeshSceneManager(this.clayGroup, this.currentFinish, () => this.invalidate());
 
     // 3-point studio lighting: warm key (soft shadows), raised neutral fill, cool rim
     this.keyLight = new THREE.DirectionalLight(0xfff2e4, 1.9);
     this.keyLight.position.set(-60, 90, 75);
-    this.keyLight.castShadow = true;
-    this.keyLight.shadow.mapSize.set(2048, 2048);
+    // Clay MatCap bakes its shading: no shadow pass at all.
+    this.keyLight.castShadow = !isMatcapFinish(this.currentFinish);
+    this.keyLight.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
     this.keyLight.shadow.radius = 8;
     this.keyLight.shadow.camera.left = -55;
     this.keyLight.shadow.camera.right = 55;
@@ -425,16 +483,14 @@ export class StudioController {
     this.ring = new HoverRing(this.scene);
     this.snapGuides = new SnapGuides3D(this.scene);
     this.gizmo = new Gizmo3D(this.scene, this.gizmoHost);
+    this.pipeHandles = new PipeHandles3D(this.scene);
     this.printOverlay = new PrintOverlay3D(this.scene, () => this.invalidate());
     this.sculpt = new SculptInput(this.strokeHost);
     this.input = new PointerRouter(this.canvas, this.routerHost, this.sculpt);
 
-    // Imported meshes live once in the AssetStore and once in the worker; keep them in step.
-    this.ensureAssets(documentToSceneParts(useDocumentStore.getState().history.present));
+    // A mesh arrived (hydrated / imported): re-sync so box stand-ins become the real thing.
     this.unsubscribeAssets = subscribeAssets(() => {
-      if (this.disposed) return;
-      // A mesh arrived (hydrated / imported): rebuild so parts that were boxes become the real thing.
-      if (this.ensureAssets(this.currentParts)) this.retry();
+      if (!this.disposed) this.retry();
     });
 
     this.bindEvents();
@@ -581,6 +637,41 @@ export class StudioController {
       },
       gizmoPivot: () => this.gizmoPivotWorld,
       projection: () => this.projectionMode,
+      partBounds: (partId) => {
+        const b = this.parts.getSelectionBounds([partId]);
+        return b ? [b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ] : null;
+      },
+      strokeStats: () => ({
+        count: this.strokeStats.count,
+        avgMs: this.strokeStats.count > 0 ? this.strokeStats.totalMs / this.strokeStats.count : 0,
+        maxMs: this.strokeStats.maxMs,
+      }),
+      resetStrokeStats: () => {
+        this.strokeStats.count = 0;
+        this.strokeStats.totalMs = 0;
+        this.strokeStats.maxMs = 0;
+      },
+      partList: () =>
+        useDocumentStore.getState().history.present.parts.map((p) => ({
+          id: p.id,
+          shape: p.shape,
+          cutOut: p.operation === 'subtract',
+          triangles: (this.parts.getEntry(p.id)?.editableMesh.indices.length ?? 0) / 3,
+          mirrored: p.mirrorX,
+        })),
+      pipeKnotClientPositions: () => {
+        const rect = this.canvas.getBoundingClientRect();
+        const out: Array<[number, number]> = [];
+        for (let i = 0; i < (this.pipeHandles?.knotCount ?? 0); i++) {
+          const k = this.pipeHandles?.knotWorld(i);
+          if (!k) continue;
+          const v = new THREE.Vector3(k[0], k[1], k[2]).project(this.camera);
+          out.push([rect.left + (v.x * 0.5 + 0.5) * rect.width, rect.top + (-v.y * 0.5 + 0.5) * rect.height]);
+        }
+        return out;
+      },
+      pipeHandleKnots: () => this.pipeHandles?.knotCount ?? 0,
+      selection: () => [...useDocumentStore.getState().selectedIds],
     };
   }
 
@@ -605,148 +696,43 @@ export class StudioController {
     }
   }
 
-  setParts(
-    parts: readonly ScenePart[],
-    interactive: boolean = false,
-    options: SetPartsOptions = {},
-  ): void {
-    this.ensureAssets(parts);
-    this.currentParts = parts;
-    if (options.sculptField) this.currentSculpt = options.sculptField;
-    if (options.paintField) this.currentPaint = options.paintField;
-    const reframe = options.reframe ?? this.framing;
-    if (reframe && parts.length > 0) {
-      const bounds = computeSceneBounds(parts, 0, false, this.currentSculpt);
-      const dx = (bounds.maxX - bounds.minX) * 0.5;
-      const dy = (bounds.maxY - bounds.minY) * 0.5;
-      const dz = (bounds.maxZ - bounds.minZ) * 0.5;
-      this.sceneRadius = Math.max(12, Math.hypot(dx, dy, dz));
-      this.target.set(
-        (bounds.minX + bounds.maxX) * 0.5,
-        Math.max(0, (bounds.minY + bounds.maxY) * 0.5),
-        (bounds.minZ + bounds.maxZ) * 0.5,
-      );
-      this.framing = true;
-      this.fitCameraToClearArea();
-    } else if (parts.length > 0) {
-      this.framing = false;
-    }
-
-    const voxelSize = interactive ? COARSE_VOXEL_SIZE : FINAL_VOXEL_SIZE;
-    if (this.settleTimer !== null) {
-      window.clearTimeout(this.settleTimer);
-      this.settleTimer = null;
-    }
-
-    this.scheduleFull(
-      voxelSize,
-      (res) => {
-        this.onError?.(null);
-        this.lastMeshedVoxelSize = voxelSize;
-        if (this.timings.firstDraftMs === null) {
-          this.timings.firstDraftMs = Math.round(performance.now() - this.mountTime);
-        }
-        this.applyChunksResponse(res);
-
-        // Adaptive ladder: 2.5 mm coarse -> 1.5 mm draft -> 0.7 mm crisp final
-        if (interactive && voxelSize === COARSE_VOXEL_SIZE && !this.disposed) {
-          this.settleTimer = window.setTimeout(() => {
-            this.settleTimer = null;
-            this.scheduleFull(
-              DRAFT_VOXEL_SIZE,
-              (draftRes) => {
-                this.onError?.(null);
-                this.lastMeshedVoxelSize = DRAFT_VOXEL_SIZE;
-                this.applyChunksResponse(draftRes);
-                if (!this.disposed) {
-                  this.settleTimer = window.setTimeout(() => {
-                    this.settleTimer = null;
-                    this.scheduleFull(
-                      FINAL_VOXEL_SIZE,
-                      (finalRes) => {
-                        this.onError?.(null);
-                        this.lastMeshedVoxelSize = FINAL_VOXEL_SIZE;
-                        if (this.timings.firstCrispMs === null) {
-                          this.timings.firstCrispMs = Math.round(performance.now() - this.mountTime);
-                        }
-                        this.applyChunksResponse(finalRes);
-                      },
-                      (err) => {
-                        this.onError?.(err);
-                      },
-                    );
-                  }, 60);
-                }
-              },
-              (err) => {
-                this.onError?.(err);
-              },
-            );
-          }, 16);
-        }
-      },
-      (err) => {
-        this.onError?.(err);
-      },
-    );
-  }
-
-  /** Full rebuild of the current parts + sculpt + paint at `voxelSize` (latest wins). */
-  private scheduleFull(
-    voxelSize: number,
-    onResult: (res: ChunksResponse) => void,
-    onError: (err: string) => void,
-  ): void {
-    this.patchVoxelSize = voxelSize;
-    this.scheduler.requestBuild(
-      this.currentParts,
-      voxelSize,
-      this.currentSculpt,
-      this.currentPaint,
-      onResult,
-      onError,
-    );
-  }
-
   /**
-   * Incremental remesh of ONLY the chunks touching `dirtyBounds` at the voxel size currently on
-   * screen (so patched chunks share the exact integer grid of their untouched neighbours).
-   * Untouched chunk meshes are never torn down.
+   * Brings the GPU parts in line with `doc`. Transform-only edits rewrite mesh matrices (0 ms);
+   * geometry edits recompile just the touched part (< 3 ms, main thread, no worker).
    */
-  patchClay(
-    parts: readonly ScenePart[],
-    dirtyBounds: AABB,
-    sculpt: SculptFieldData,
-    paint: PaintFieldData,
-  ): void {
+  syncDocument(doc: ClayDocument, options: SyncDocumentOptions = {}): void {
     if (this.disposed) return;
-    this.ensureAssets(parts);
-    this.currentParts = parts;
-    this.currentSculpt = sculpt;
-    this.currentPaint = paint;
-    this.scheduler.requestPatch(
-      parts,
-      this.patchVoxelSize,
-      dirtyBounds,
-      sculpt,
-      paint,
-      (res) => {
-        this.onError?.(null);
-        this.applyChunksResponse(res);
-      },
-      (err) => {
-        this.onError?.(err);
-      },
-    );
+    this.currentDoc = doc;
+    this.parts.syncDocument(doc, this.currentFinish, this.pickedPartId, getAsset);
+    const blocked = new Set<string>();
+    for (const part of doc.parts) if (isEffectivelyLocked(doc, part.id)) blocked.add(part.id);
+    this.brushBlocked = blocked;
+    this.refreshPipeHandles();
+    this.onError?.(null);
+
+    if (options.reframe === true) {
+      const bounds = this.parts.getAllBounds();
+      if (bounds) this.frameBounds(bounds);
+    }
+    if (this.timings.firstDraftMs === null && this.parts.hasParts()) {
+      this.timings.firstDraftMs = Math.round(performance.now() - this.mountTime);
+      this.timings.firstCrispMs = this.timings.firstDraftMs;
+    }
+    this.invalidate();
   }
 
+  /** Re-syncs the last document (a late asset arrived, or the error banner's "Try again"). */
   retry(): void {
-    if (this.currentParts.length > 0) {
-      this.setParts(this.currentParts, this.lastMeshedVoxelSize >= DRAFT_VOXEL_SIZE);
-    }
+    if (this.currentDoc) this.syncDocument(this.currentDoc);
+  }
+
+  /** Per-part mesh renderer: Phase 2's brush engine reaches the editable meshes through here. */
+  getMeshScene(): MeshSceneManager {
+    return this.parts;
   }
 
   // ---------------------------------------------------------------------------
+
   // Milestone 6: assets, print check, export, preview capture. The studio owns the ONE geometry
   // worker; every other surface (popover, export sheet, drop overlay) goes through these.
   // ---------------------------------------------------------------------------
@@ -764,7 +750,7 @@ export class StudioController {
     if (this.disposed) return false;
     let needsRegistering = false;
     for (const part of parts) {
-      const id = part.shape === 'importedMesh' ? part.params.assetId : undefined;
+      const id = isMeshAssetShape(part.shape) ? part.params.assetId : undefined;
       if (id !== undefined && hasAsset(id) && !this.scheduler.hasAsset(id)) {
         needsRegistering = true;
         break;
@@ -867,9 +853,26 @@ export class StudioController {
   setFinish(finish: ClayFinishId): void {
     if (this.currentFinish === finish) return;
     this.currentFinish = finish;
-    applyFinishToMaterial(this.material, finish);
-    // The finish also re-colours the baked vertex colours (no re-mesh needed).
-    this.refreshVertexColours();
+    // Clay MatCap bakes its shading, so the shadow pass is switched off entirely for it.
+    this.keyLight.castShadow = !isMatcapFinish(finish);
+    // Re-materials + re-colours every part (no re-mesh needed).
+    this.parts.setFinish(finish);
+    this.refreshShadows();
+    this.invalidate();
+  }
+
+  /**
+   * Phase 2 hook: while a brush stroke streams geometry edits, turn the per-frame shadow-map
+   * refresh off and call `refreshShadows()` once when the stroke ends.
+   */
+  setShadowAutoUpdate(enabled: boolean): void {
+    this.renderer.shadowMap.autoUpdate = enabled;
+    if (enabled) this.refreshShadows();
+  }
+
+  /** Re-renders the shadow map on the next frame (needed after edits while auto-update is off). */
+  refreshShadows(): void {
+    this.renderer.shadowMap.needsUpdate = true;
     this.invalidate();
   }
 
@@ -908,7 +911,7 @@ export class StudioController {
   setPickedPartId(partId: string | null): void {
     if (this.pickedPartId === partId) return;
     this.pickedPartId = partId;
-    this.refreshVertexColours();
+    this.parts.setPickedPartId(partId);
     this.invalidate();
   }
 
@@ -964,8 +967,8 @@ export class StudioController {
 
   /** Fits the whole clay scene in the unobstructed clear area. */
   frameAll(): void {
-    if (this.currentParts.length === 0) return;
-    this.frameBounds(computeSceneBounds(this.currentParts, 0, false, this.currentSculpt));
+    const bounds = this.parts.getAllBounds();
+    if (bounds) this.frameBounds(bounds);
   }
 
   /** Fits the current selection (parts + groups) in the clear area. */
@@ -990,7 +993,6 @@ export class StudioController {
     this.userZoomed = false;
     this.stopInertia();
     this.cancelCameraAnim();
-    this.framing = true;
     this.fitCameraToClearArea();
     this.invalidate();
   }
@@ -1024,11 +1026,141 @@ export class StudioController {
       this.gizmo.cancelDrag();
       this.snapGuides?.clear();
     }
+    this.refreshPipeHandles();
     this.invalidate();
+  }
+
+  /**
+   * Knot handles follow the SELECTED pipe while the Pipe tool is live (and are hidden otherwise).
+   * Called after every document sync and tool / selection change.
+   */
+  private refreshPipeHandles(): void {
+    const handles = this.pipeHandles;
+    if (!handles) return;
+    let knots: Vec3[] | null = null;
+    if (useUIStore.getState().activeTool3D === 'pipe') {
+      const id = selectedEditablePipeId();
+      const entry = id !== null ? this.parts.getEntry(id) : undefined;
+      const part = id !== null ? getPart(useDocumentStore.getState().history.present, id) : undefined;
+      const points = part?.params.pipePoints;
+      if (entry && points) {
+        knots = points.map((p): Vec3 => {
+          this._point.set(p[0], p[1], p[2]).applyMatrix4(entry.mesh.matrix);
+          return [this._point.x, this._point.y, this._point.z];
+        });
+      }
+    }
+    handles.setKnots(knots);
+    this.invalidate();
+  }
+
+  /** Ends the Slice drag; a real drag cuts the clay along the camera-aligned plane. */
+  private finishSlice(commit: boolean): void {
+    const line = this.slice.end(commit);
+    if (line) this.performSlice(line);
+  }
+
+  /**
+   * Cuts every targeted part with the plane through the dragged line (ONE undo step). Perspective:
+   * the plane runs through the camera and both rays; orthographic: along the view direction.
+   */
+  private performSlice(line: SliceDraft): void {
+    const ui = useUIStore.getState();
+    const store = useDocumentStore.getState();
+    const rayA = this.pointerRay(line.ax, line.ay);
+    const rayB = this.pointerRay(line.bx, line.by);
+    if (!rayA || !rayB) return;
+    this.camera.getWorldDirection(this._normal);
+    const forward: Vec3 = [this._normal.x, this._normal.y, this._normal.z];
+    const plane = buildCutPlane(
+      {
+        orthographic: this.projectionMode === 'orthographic',
+        originA: rayA.origin,
+        dirA: rayA.dir,
+        originB: rayB.origin,
+        dirB: rayB.dir,
+        forward,
+      },
+      ui.sliceFlip,
+    );
+    if (!plane) return;
+
+    const results: SlicedPart[] = [];
+    for (const id of sliceTargetIds(store.history.present, store.selectedIds)) {
+      const entry = this.parts.getEntry(id);
+      if (!entry || entry.placeholder) continue;
+      const local = planeToLocal(plane, entry.mesh.matrix.elements);
+      const mesh = entry.editableMesh;
+      const cut = sliceMeshByPlane(mesh, local.normal, local.offset, ui.sliceMode);
+      if (ui.sliceMode === 'trim') {
+        if (cut.kept === mesh) continue; // the line missed this part
+        results.push({ partId: id, kept: cut.kept, discarded: null });
+      } else {
+        if (cut.kept === mesh || (cut.kept === null && cut.discarded === mesh)) continue;
+        results.push({ partId: id, kept: cut.kept, discarded: cut.discarded });
+      }
+    }
+    if (results.length === 0) {
+      store.showToast('Draw the line across some clay to slice it');
+      return;
+    }
+    const summary = commitSliceResults(results, ui.sliceMode);
+    if (!summary) return;
+    store.showToast(
+      ui.sliceMode === 'trim'
+        ? results.length === 1
+          ? 'Trimmed the clay'
+          : `Trimmed ${results.length} pieces`
+        : summary.created === 1
+          ? 'Split into 2 pieces'
+          : `Split ${summary.created} pieces`,
+    );
+  }
+
+  /**
+   * Voxel Remesh: fuses the chosen parts (Cut Outs included) in the geometry worker. Resolves with
+   * the fused WORLD-space mesh for the caller to commit as one undo step; `null` when cancelled or
+   * superseded. Rejects with a plain-English error if the worker fails.
+   */
+  async runVoxelRemesh(
+    scope: 'selected' | 'all',
+    detailMm: number,
+    blendMm: number,
+  ): Promise<RemeshOutcome | null> {
+    const store = useDocumentStore.getState();
+    const doc = store.history.present;
+    const targetIds = remeshTargetIds(doc, scope, store.selectedIds);
+    const wanted = new Set(targetIds);
+    const parts = documentToSceneParts(doc).filter((p) => wanted.has(p.id));
+    if (parts.length === 0 || !parts.some((p) => p.operation === 'add')) {
+      return { targetIds, mesh: null, requestedVoxelSizeMm: detailMm, voxelSizeMm: detailMm, triangleCount: 0 };
+    }
+    this.ensureAssets(parts);
+    const res = await this.scheduler.voxelRemesh({ parts, voxelSizeMm: detailMm, blendRadiusMm: blendMm }).promise;
+    if (!res) return null;
+    const empty = res.indices.length === 0;
+    const mesh: EditableMesh | null = empty
+      ? null
+      : {
+          positions: res.positions,
+          normals: res.normals,
+          colors: res.colors,
+          indices: res.indices,
+          bounds: { min: [...res.bounds.min], max: [...res.bounds.max] },
+        };
+    return {
+      targetIds,
+      mesh,
+      requestedVoxelSizeMm: res.requestedVoxelSizeMm,
+      voxelSizeMm: res.voxelSizeMm,
+      triangleCount: res.triangleCount,
+    };
   }
 
   /** Escape / 2-finger cancel: abort a live gizmo drag and roll the preview back. */
   cancelTransform(): void {
+    // A live brush stroke, slice line or pipe stroke rolls back instantly too.
+    if (this.sculpt.active || this.input.busy) this.input.cancelAll();
     this.gizmo?.cancelDrag();
     this.snapGuides?.clear();
     useDocumentStore.getState().cancelTransformPreview();
@@ -1127,167 +1259,14 @@ export class StudioController {
     }
   }
 
-  private applyChunksResponse(res: ChunksResponse): void {
-    if (this.disposed) return;
-
-    if (res.mode === 'patch') {
-      this.applyPatchResponse(res);
-      return;
-    }
-
-    // Full build: replace every chunk.
-    this.disposeChunkMeshes();
-    this.partIdTable = res.partIdTable;
-    this.cachedChunks = new Map(res.chunks.map((data) => [data.key, { data, mesh: null }]));
-
-    // Compute tight bounding sphere from actual meshed vertices for accurate clear-area framing
-    let maxR2 = 0;
-    for (let i = 0; i < res.chunks.length; i++) {
-      const pos = res.chunks[i]?.positions;
-      if (!pos) continue;
-      for (let v = 0; v < pos.length; v += 3) {
-        const dx = (pos[v] ?? 0) - this.target.x;
-        const dy = (pos[v + 1] ?? 0) - this.target.y;
-        const dz = (pos[v + 2] ?? 0) - this.target.z;
-        const r2 = dx * dx + dy * dy + dz * dz;
-        if (r2 > maxR2) maxR2 = r2;
-      }
-    }
-    if (maxR2 > 0 && this.framing) {
-      this.sceneRadius = Math.max(10, Math.sqrt(maxR2));
-      this.fitCameraToClearArea();
-    }
-
-    this.rebuildGpuChunks();
-    this.invalidate();
-  }
-
-  /**
-   * Patch: only chunks named in `touchedKeys` are torn down and replaced (a touched key with no
-   * new chunk means that chunk is now empty and simply disappears). Every other chunk mesh keeps
-   * its GPU geometry untouched.
-   */
-  private applyPatchResponse(res: ChunksResponse): void {
-    if (!sameStringList(res.partIdTable, this.partIdTable)) {
-      // Part ids shifted under the patch (a part edit raced a stroke): patched partIds would be
-      // misindexed, so fall back to one consistent full rebuild.
-      this.retry();
-      return;
-    }
-    const touched = res.touchedKeys ?? res.chunks.map((c) => c.key);
-    for (const key of touched) {
-      const old = this.cachedChunks.get(key);
-      if (!old) continue;
-      this.releaseChunk(old);
-      this.cachedChunks.delete(key);
-    }
-    for (const data of res.chunks) {
-      const entry: CachedChunk = { data, mesh: null };
-      this.cachedChunks.set(data.key, entry);
-      if (!this.contextLost) this.createChunkMesh(data.key, entry);
-    }
-    this.invalidate();
-  }
-
-  private releaseChunk(entry: CachedChunk): void {
-    this.pickList = null;
-    if (entry.mesh) {
-      this.clayGroup.remove(entry.mesh);
-      entry.mesh.geometry.dispose();
-      entry.mesh = null;
-    }
-  }
-
-  private disposeChunkMeshes(): void {
-    for (const c of this.cachedChunks.values()) this.releaseChunk(c);
-  }
-
-  /**
-   * Bakes per-vertex colour: part colour (from the mesher, already smooth-blended across melts,
-   * pupils included) → finish transform → linear, × cavity shading × pick boost.
-   */
-  private buildVertexColourArray(chunk: TransferredChunk): Float32Array {
-    const count = chunk.cavity.length;
-    const out = new Float32Array(count * 3);
-    const pickedIdx =
-      this.pickedPartId !== null ? this.partIdTable.indexOf(this.pickedPartId) : -1;
-    const spec = FINISH_PRESETS[this.currentFinish];
-    const src = chunk.colours;
-    const rgb: [number, number, number] = [0, 0, 0];
-
-    for (let i = 0; i < count; i++) {
-      const i3 = i * 3;
-      rgb[0] = src[i3] ?? 0.78;
-      rgb[1] = src[i3 + 1] ?? 0.4;
-      rgb[2] = src[i3 + 2] ?? 0.22;
-      const tinted = finishColour(spec, rgb);
-
-      const cav = chunk.cavity[i] ?? 0;
-      const shade = 1 + cav * 0.22;
-      const pick = pickedIdx >= 0 && chunk.partIds[i] === pickedIdx ? 1.14 : 1;
-      const k = Math.max(0, shade) * pick;
-
-      out[i3] = Math.min(1, srgbToLinear(tinted[0]) * k);
-      out[i3 + 1] = Math.min(1, srgbToLinear(tinted[1]) * k);
-      out[i3 + 2] = Math.min(1, srgbToLinear(tinted[2]) * k);
-    }
-    return out;
-  }
-  private createChunkMesh(key: string, entry: CachedChunk): void {
-    this.pickList = null;
-    const { data } = entry;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(this.buildVertexColourArray(data), 3));
-    geo.setIndex(new THREE.BufferAttribute(data.indices, 1));
-    geo.computeBoundingSphere();
-
-    const mesh = new THREE.Mesh(geo, this.material);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    // Stable chunk key (never an array position) so patched / removed chunks can't misroute a pick.
-    mesh.userData = { chunkKey: key };
-    this.clayGroup.add(mesh);
-    entry.mesh = mesh;
-  }
-
-  private rebuildGpuChunks(): void {
-    if (this.contextLost) return;
-    for (const [key, entry] of this.cachedChunks) {
-      if (!entry.mesh) this.createChunkMesh(key, entry);
-    }
-  }
-
-  private refreshVertexColours(): void {
-    for (const entry of this.cachedChunks.values()) {
-      if (!entry.mesh) continue;
-      const attr = entry.mesh.geometry.getAttribute('color');
-      if (attr instanceof THREE.BufferAttribute) {
-        const next = this.buildVertexColourArray(entry.data);
-        (attr.array as Float32Array).set(next);
-        attr.needsUpdate = true;
-      }
-    }
-  }
-
   // ---------------------------------------------------------------------------
+
   // Input hooks. Pointer POLICY lives in pointerRouter.ts / sculptInput.ts; the controller only
-  // exposes camera moves, surface raycasts and the draft → crisp remesh ladder.
+  // exposes camera moves, surface raycasts and the stroke lifecycle hooks.
   // ---------------------------------------------------------------------------
 
-  /** Chunk meshes currently on screen (cached between raycasts; rebuilt when chunks change). */
-  private pickMeshes(): THREE.Mesh[] {
-    if (this.pickList) return this.pickList;
-    const meshes: THREE.Mesh[] = [];
-    for (const c of this.cachedChunks.values()) {
-      if (c.mesh) meshes.push(c.mesh);
-    }
-    this.pickList = meshes;
-    return meshes;
-  }
-
-  private castRay(clientX: number, clientY: number): THREE.Intersection | null {
+  /** Camera ray through a client-space point as world origin + unit direction, or null. */
+  private pointerRay(clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } | null {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
     this._ndc.set(
@@ -1296,38 +1275,44 @@ export class StudioController {
     );
     this.camera.updateMatrixWorld();
     this._raycaster.setFromCamera(this._ndc, this.camera);
-    return this._raycaster.intersectObjects(this.pickMeshes(), false)[0] ?? null;
+    const { origin, direction } = this._raycaster.ray;
+    return { origin: [origin.x, origin.y, origin.z], dir: [direction.x, direction.y, direction.z] };
+  }
+
+  /** Nearest part hit under a client-space point (per-part spatial grids, ~11 µs). */
+  private castRay(clientX: number, clientY: number, accept?: (entry: PartRenderEntry) => boolean): PartHit | null {
+    const ray = this.pointerRay(clientX, clientY);
+    return ray ? this.parts.raycastAll(ray.origin, ray.dir, accept) : null;
   }
 
   /** Stable `partId` under a client-space point, or null for empty space. */
   private raycastPartId(clientX: number, clientY: number): string | null {
-    const hit = this.castRay(clientX, clientY);
-    if (!hit || !hit.face) return null;
-    const chunkKey = (hit.object.userData as { chunkKey?: string }).chunkKey;
-    const entry = chunkKey !== undefined ? this.cachedChunks.get(chunkKey) : undefined;
-    if (!entry) return null;
-    const partIndex = entry.data.partIds[hit.face.a] ?? 0;
-    return this.partIdTable[partIndex] ?? null;
+    return this.castRay(clientX, clientY)?.partId ?? null;
   }
 
-  /** Clay surface point + smooth normal under a client-space point (brush target). */
-  private raycastSurface(clientX: number, clientY: number): SurfaceHit | null {
-    const hit = this.castRay(clientX, clientY);
-    if (!hit || !hit.face) return null;
-    const normals = (hit.object as THREE.Mesh).geometry.getAttribute('normal');
-    const n = this._normal.set(0, 0, 0);
-    if (normals) {
-      n.set(0, 0, 0);
-      for (const i of [hit.face.a, hit.face.b, hit.face.c]) {
-        n.x += normals.getX(i);
-        n.y += normals.getY(i);
-        n.z += normals.getZ(i);
-      }
-    }
-    if (n.lengthSq() < 1e-8) n.copy(hit.face.normal);
-    n.normalize();
-    return { point: [hit.point.x, hit.point.y, hit.point.z], normal: [n.x, n.y, n.z] };
+  /** Brush-eligible clay under the pointer, optionally locked to the part a stroke began on. */
+  private raycastBrush(clientX: number, clientY: number, partId?: string): BrushHit | null {
+    const ray = this.pointerRay(clientX, clientY);
+    if (!ray) return null;
+    const hit =
+      partId !== undefined
+        ? this.parts.raycastPart(partId, ray.origin, ray.dir)
+        : this.parts.raycastAll(ray.origin, ray.dir, this.brushAccept);
+    if (!hit) return null;
+    return { partId: hit.partId, mirrored: hit.mirrored, point: hit.pointWorld, normal: hit.normalWorld };
   }
+
+  /** Clay surface point + smooth normal under a client-space point (hover ring). */
+  private raycastSurface(clientX: number, clientY: number): SurfaceHit | null {
+    return this.raycastBrush(clientX, clientY);
+  }
+
+  /** Unit vector from the scene toward the camera. */
+  private cameraDirToward(): Vec3 {
+    this.camera.getWorldDirection(this._normal);
+    return [-this._normal.x, -this._normal.y, -this._normal.z];
+  }
+
 
   /** Point where the pointer ray crosses the camera-parallel plane through `through` (Grab). */
   private dragPoint(clientX: number, clientY: number, through: readonly [number, number, number]): Vec3 | null {
@@ -1436,52 +1421,17 @@ export class StudioController {
     if (this.ring?.hide()) this.invalidate();
   }
 
-  // Draft → crisp remesh ladder around a stroke ---------------------------------
+  // Stroke lifecycle. The direct brush engine edits the part meshes in place (no worker); the shadow
+  // map is frozen while the clay is being edited and refreshed ONCE when the stroke ends.
 
-  /** Stroke start: drop to the fast draft grid so every patch is cheap and grid-aligned. */
   private beginStroke(): void {
-    this.clearFinalizeTimer();
-    this.clearSettleTimer();
-    if (this.patchVoxelSize !== DRAFT_VOXEL_SIZE) {
-      this.scheduleFull(DRAFT_VOXEL_SIZE, (res) => this.applyFullResult(res, DRAFT_VOXEL_SIZE), this.reportError);
-    }
+    this.setShadowAutoUpdate(false);
+    this.invalidate();
   }
 
-  /** Stroke end (commit or rollback): after a tiny debounce, rebuild crisp so chunk borders heal. */
   private endStroke(): void {
-    this.clearFinalizeTimer();
-    if (this.disposed) return;
-    this.finalizeTimer = window.setTimeout(() => {
-      this.finalizeTimer = null;
-      this.scheduleFull(FINAL_VOXEL_SIZE, (res) => this.applyFullResult(res, FINAL_VOXEL_SIZE), this.reportError);
-    }, FINALIZE_DEBOUNCE_MS);
-  }
-
-  private applyFullResult(res: ChunksResponse, voxelSize: number): void {
-    this.onError?.(null);
-    this.lastMeshedVoxelSize = voxelSize;
-    if (voxelSize === FINAL_VOXEL_SIZE && this.timings.firstCrispMs === null) {
-      this.timings.firstCrispMs = Math.round(performance.now() - this.mountTime);
-    }
-    this.applyChunksResponse(res);
-  }
-
-  private reportError = (err: string): void => {
-    this.onError?.(err);
-  };
-
-  private clearFinalizeTimer(): void {
-    if (this.finalizeTimer !== null) {
-      window.clearTimeout(this.finalizeTimer);
-      this.finalizeTimer = null;
-    }
-  }
-
-  private clearSettleTimer(): void {
-    if (this.settleTimer !== null) {
-      window.clearTimeout(this.settleTimer);
-      this.settleTimer = null;
-    }
+    this.setShadowAutoUpdate(true);
+    this.invalidate();
   }
 
   private handleContextLost = (e: Event): void => {
@@ -1495,12 +1445,14 @@ export class StudioController {
       disposeGhostGroup(this.ghostGroup);
       this.ghostGroup = null;
     }
-    this.disposeChunkMeshes();
+    this.parts.releaseGpu();
     this.printOverlay?.releaseGpu();
     this.gizmo?.dispose();
     this.gizmo = null;
     this.snapGuides?.dispose();
     this.snapGuides = null;
+    this.pipeHandles?.dispose();
+    this.pipeHandles = null;
     this.envRT?.dispose();
     this.envRT = null;
     this.scene.environment = null;
@@ -1519,9 +1471,6 @@ export class StudioController {
   private handleContextRestored = (): void => {
     this.contextLost = false;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.material.dispose();
-    this.material = createClayMaterial(this.currentFinish);
-
     this.scene.remove(this.groundMesh);
     this.groundMesh.geometry.dispose();
     this.groundMat.dispose();
@@ -1555,19 +1504,22 @@ export class StudioController {
     }
 
     this.buildStudioEnvironment();
-    this.rebuildGpuChunks();
+    this.parts.rebuildAfterContextRestore();
+    this.refreshShadows();
     this.rebuildGhost();
     this.ring?.dispose();
     this.ring = new HoverRing(this.scene);
     this.snapGuides = new SnapGuides3D(this.scene);
     this.gizmo = new Gizmo3D(this.scene, this.gizmoHost);
+    this.pipeHandles = new PipeHandles3D(this.scene);
     this.printOverlay?.rebuild();
     this.refreshGizmo();
+    this.refreshPipeHandles();
     this.invalidate();
   };
 
   invalidate(): void {
-    if (this.disposed || this.contextLost || this.rafId !== null) return;
+    if (this.disposed || this.contextLost || this.rafId !== null || this.inFrame) return;
     this.rafId = requestAnimationFrame(this.tick);
   }
 
@@ -1611,9 +1563,25 @@ export class StudioController {
       needsMore = needsMore || this.velTheta !== 0 || this.velPhi !== 0;
     }
 
+    // Drain queued brush samples: edit the meshes, upload the attributes and render in THIS frame
+    // (edits made now must not schedule another frame).
+    this.inFrame = true;
+    try {
+      const t0 = performance.now();
+      if (this.input.flush()) {
+        const ms = performance.now() - t0;
+        this.strokeStats.count += 1;
+        this.strokeStats.totalMs += ms;
+        if (ms > this.strokeStats.maxMs) this.strokeStats.maxMs = ms;
+      }
+    } finally {
+      this.inFrame = false;
+    }
+
     this.gizmo?.update(this.camera, this.height);
+    this.pipeHandles?.update(this.camera, this.height);
     this.renderer.render(this.scene, this.camera);
-    if (!this.firstClaySignaled && this.clayGroup.children.length > 0) {
+    if (!this.firstClaySignaled && this.parts.hasParts()) {
       this.firstClaySignaled = true;
       this.onFirstClay?.();
     }
@@ -1629,10 +1597,6 @@ export class StudioController {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
-    if (this.settleTimer !== null) {
-      window.clearTimeout(this.settleTimer);
-      this.settleTimer = null;
-    }
     if (this.compileTimer !== null) {
       window.clearTimeout(this.compileTimer);
       this.compileTimer = null;
@@ -1644,25 +1608,25 @@ export class StudioController {
     this.resizeObserver.disconnect();
     this.unbindEvents();
     this.input.dispose();
-    this.clearFinalizeTimer();
     this.ring?.dispose();
     this.ring = null;
     this.gizmo?.dispose();
     this.gizmo = null;
     this.snapGuides?.dispose();
     this.snapGuides = null;
+    this.pipeHandles?.dispose();
+    this.pipeHandles = null;
     this.printOverlay?.dispose();
     this.printOverlay = null;
     this.unsubscribeAssets?.();
     this.unsubscribeAssets = null;
     this.scheduler.dispose();
-    this.disposeChunkMeshes();
+    this.parts.dispose();
     if (this.ghostGroup) {
       this.scene.remove(this.ghostGroup);
       disposeGhostGroup(this.ghostGroup);
       this.ghostGroup = null;
     }
-    this.material.dispose();
     this.envRT?.dispose();
     this.envRT = null;
     if (this.keyLight.shadow.map) {

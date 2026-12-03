@@ -153,15 +153,15 @@ test('a slider commits ONE undo step (typed value), not one per tick', async ({ 
   await pickTool(page, 'Select');
   const [bx, by] = await toClient(page, 0, 12);
   await page.mouse.click(bx, by);
-  await page.getByRole('button', { name: /^Melt:/ }).click();
-  const field = page.getByRole('textbox', { name: /Melt exact value/ });
-  await field.fill('9');
+  await page.getByRole('button', { name: /^Roundness:/ }).click();
+  const field = page.getByRole('textbox', { name: /Roundness exact value/ });
+  await field.fill('14');
   await field.press('Enter');
-  await expect(page.getByRole('button', { name: /^Melt: 9\.0 mm/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Roundness: 14\.0 mm/ })).toBeVisible();
 
   await page.keyboard.press('Control+z');
-  await expect(page.getByTestId('toast-pill')).toHaveText('Undid Melt Clay Body');
-  await expect(page.getByRole('button', { name: /^Melt: 5\.5 mm/ })).toBeVisible();
+  await expect(page.getByTestId('toast-pill')).toHaveText('Undid Roundness Clay Body');
+  await expect(page.getByRole('button', { name: /^Roundness: 10\.0 mm/ })).toBeVisible();
 });
 
 test('drawing a loop with the pencil tool adds a Freehand part; Limb adds a tapered limb', async ({ page }) => {

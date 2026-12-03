@@ -167,7 +167,7 @@ Rule: **the clay may be the most saturated thing on screen; the chrome may not.*
 
 ### Clay finishes
 
-Four finishes ship, defined once in `src/store/finishes.ts`. Colour pipeline: **part colour → `finishColour()` → vertex colour**. The mesher already blends each part's chosen colour (and eye pupil colours) across melted joins into `TransferredChunk.colours`; `StudioController` runs every vertex through the active finish, converts sRGB → linear, then multiplies cavity shading (`1 + cavity × 0.22`) and the picked-part boost (×1.14). The single `MeshPhysicalMaterial` tint is neutral white, so Terracotta, Sky, Sage, Berry and Charcoal parts all render as chosen, and each finish still reads differently. Lift and bisque fade out for very dark colours so charcoal bodies and pupils stay accurate.
+Five finishes ship, defined once in `src/store/finishes.ts`: four lit PBR finishes plus **Clay MatCap** (`sculptClay`), a Nomad-style procedural MatCap on `MeshMatcapMaterial` that has no lights and no shadow pass. Colour pipeline: **part colour → `finishColour()` → vertex colour**. Every part is its own `EditableMesh` (`src/core/mesh/`) rendered by `MeshSceneManager`; it runs each vertex through the active finish, converts sRGB → linear, then applies the picked-part boost (×1.14). The shared material tint is neutral white, so Terracotta, Sky, Sage, Berry and Charcoal parts all render as chosen, and each finish still reads differently. Lift and bisque fade out for very dark colours so charcoal bodies and pupils stay accurate.
 
 | Id | Label | Swatch (default clay) | Colour transform | Roughness | Clearcoat / roughness | Env map |
 |---|---|---|---|---|---|---|
@@ -284,11 +284,13 @@ Persisted keys: `claypen.splitRatio`, `claypen.theme`, `claypen.reduceTransparen
 
 | Control | Visual size | Touch target |
 |---|---|---|
-| Rail tool | 48 × 48 | 48 (primary tools, the preferred size) |
-| Top bar icon button | 44 × 44 | 44 |
-| Top bar pill button | height 44 | 44 |
-| Panel toggle / settings | 44 × 44 | 44 |
-| Segmented button (top bar) | height 38, min-width 48 | 38 visual, inside a 3 px-padded pill |
+| Rail tool | **58 × 56**, 24 px icon over a 10 px label | 58 × 56 (labelled; see "Labelled tools, no sideways scroll") |
+| Rail 2D \| 3D switch (Live Split) | full rail width, min-height 44 | 44 |
+| Top bar icon button | 48 × 48 | 48 |
+| Top bar pill button (My Toys) | height 48; icon-only 48 × 48 under 960 px | 48 |
+| Panel toggle / settings | 48 × 48 | 48 |
+| Quick bar / camera pill buttons | min-height 44 | 44 |
+| Segmented button (top bar) | min-height 42, min-width 52 | 42 visual, inside a 3 px-padded pill (48 composite) |
 | Segmented button (inspector tab) | height 36 | 36 |
 | Segmented button (settings) | height 40 | 40 |
 | Switch | 52 × 32, 26 px thumb | 52 × 32 |
@@ -312,7 +314,7 @@ Persisted keys: `claypen.splitRatio`, `claypen.theme`, `claypen.reduceTransparen
 
 The 44 px floor applies to anything pressable. Segmented buttons are the sanctioned exception because they sit inside a 3 px-padded pill that brings the composite target to 44.
 
-Icons render at **20 × 20** inside these targets; sheet and panel affordances sometimes render at 16. Never render an icon larger than 20 in chrome — larger belongs to the clay.
+Icons render at **20 × 20** inside these targets; sheet and panel affordances sometimes render at 16. The one exception is the tool rail, whose icons are **24 × 24** because each sits over its own label. Never render an icon larger than that in chrome — larger belongs to the clay.
 
 ---
 
@@ -558,6 +560,18 @@ Plain-English words only: **My Toys · Start a New Toy · Open · Rename · Dupl
 - **Settings** gains **Quick-Start Guide**, **My Toys (Gallery)** (Slide Over only, where the top bar hides My Toys) and a quiet footnote: a dot and one line that read "Getting ready to work offline…" then "Ready to work offline · your toys stay on this device" (sage dot), or the "installed app" wording when no service worker is running.
 - **Offline PWA** (`public/sw.js`, registered by `main.tsx` only in production builds). Every URL is relative to the worker or its scope, so it behaves the same at `/` and at `/claypen/`. Install pre-caches the shell (`./`, `./index.html`, the manifest, the three icons), then crawls the built bundle for `assets/…` files so the hashed scripts, styles and the geometry worker are cached on the very first visit; activate removes older `claypen-*` caches and claims open pages. Fetch handles only same-origin GETs: navigations are **network first** with the cached `./index.html` offline; `/assets/`, icons and the manifest are **cache first** and refreshed in the background.
 - **Test hygiene.** Suites that are not about the first visit call `skipOnboarding(page)` (`e2e/helpers.ts`), which sets `claypen.onboardingSeen`; `m7-gallery-offline.spec.ts` runs with virgin storage on purpose.
+
+### Nomad-style sculpting, labelled tools and a still Reshape (Milestone 8)
+
+Plain-English words only: **Slice · Trim · Split · Flip Side · Pipe · Bake for Sculpting · Remesh · Crease · Reshape**. Never CSG, SDF, boolean, manifold or BVH in the interface.
+
+- **Real-time direct mesh engine.** Every part is its own editable mesh (`src/core/mesh/`, pure) shown by `MeshSceneManager`; brushes push vertices directly, so a stroke answers on the next frame with no re-meshing wait. The **Clay MatCap** finish (see Clay finishes) is the default look for sculpting. A freehand loop starts plump and round (depth ≈ its width), never a flat slab.
+- **Slice.** `SliceQuickBar`: drag a line across the clay; **Trim** cuts away the shaded side, **Split** keeps both sides as separate clay, **Flip Side** swaps which side is shaded. One undo step either way.
+- **Pipe.** `PipeQuickBar`: drag across the clay to draw a pipe; its glowing dots are handles. **Bake for Sculpting** turns the pipe into clay you can sculpt.
+- **Remesh.** Rail tool (**Remesh**) with an Inspector section: it rebuilds the chosen parts into one evenly-meshed piece (a voxel rebuild in `core/print/voxelRemesh.ts`), one undo step.
+- **Labelled tools.** The rail names every tool inside its button: 2D **Select · Draw · Shapes · Reshape · Limb · Eyes · Smile**; 3D **Select · Move · Pull · Push · Smooth · Grab · Crease · Paint · Slice · Pipe · Remesh**. Button **58 × 56**, flex column, 24 px icon, **10 px / 600** label (`aria-hidden`; the button keeps its full `aria-label`, e.g. "Pull Clay"). The hover tooltip is gone: nobody on iPad relies on hover. The rail is about **72 px** wide, so quick bars start **84 px** from the pane edge when the rail is inside that pane (`data-rail-in-pane`).
+- **Zero horizontal scroll.** Nothing in the chrome ever scrolls sideways, at any size (iPad landscape 1194, portrait 834, Split View 768 and 597, Slide Over 375). The rail is `overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain` and nothing is positioned outside it (an outside tooltip is what used to turn `overflow-y: auto` into a sideways scroller). Quick bars and the camera pills use `flex-wrap: wrap`, `max-width` against the pane and `overflow: hidden` instead of `overflow-x: auto`; the top bar is `overflow: hidden; max-width: 100%`, and **My Toys** drops to icon-only (still `aria-label="My Toys"`) under 960 px. Centre floating bars with auto margins, never `left: 50%` + translate, which halves their shrink-to-fit width. `e2e/m8-ergonomics.spec.ts` asserts `scrollWidth <= clientWidth` on all of them at four sizes.
+- **Reshape never pans.** In 2D Reshape, dragging empty canvas does nothing: no one-finger pan, no wheel/trackpad pan, and a two-finger pinch only zooms (its centre is pinned). A tap that lands within 44 px of a point keeps the selection so a near-miss never loses the handles; a tap well clear deselects. Reshape points draw at **7 px minimum** radius (touch reach ≥ 22 px). Select and the creation tools pan as before.
 
 ### Add a layer row
 

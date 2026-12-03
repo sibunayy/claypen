@@ -5,6 +5,11 @@ export interface FinishSpec {
   readonly label: string;
   /** What the default clay colour looks like under this finish (Inspector dot). */
   readonly swatchHex: string;
+  /**
+   * `pbr` = physical material lit by the studio rig (casts / receives shadows);
+   * `matcap` = baked-shading material: zero lights, zero shadow-pass cost, crisp sculptural form.
+   */
+  readonly shading: 'pbr' | 'matcap';
   /** Neutral material tint; the colour comes from per-part vertex colours. */
   readonly baseColorHex: string;
   readonly roughness: number;
@@ -34,6 +39,7 @@ const BISQUE: Rgb = [0.851, 0.796, 0.722];
 export const FINISH_PRESETS: Record<ClayFinishId, FinishSpec> = {
   matte: {
     id: 'matte',
+    shading: 'pbr',
     label: 'Matte Clay',
     swatchHex: '#C86738',
     baseColorHex: '#FFFFFF',
@@ -49,6 +55,7 @@ export const FINISH_PRESETS: Record<ClayFinishId, FinishSpec> = {
   },
   glossy: {
     id: 'glossy',
+    shading: 'pbr',
     label: 'Glossy Toy',
     swatchHex: '#E67037',
     baseColorHex: '#FFFFFF',
@@ -64,6 +71,7 @@ export const FINISH_PRESETS: Record<ClayFinishId, FinishSpec> = {
   },
   pastel: {
     id: 'pastel',
+    shading: 'pbr',
     label: 'Soft Pastel',
     swatchHex: '#D1AA97',
     baseColorHex: '#FFFFFF',
@@ -79,6 +87,7 @@ export const FINISH_PRESETS: Record<ClayFinishId, FinishSpec> = {
   },
   ceramic: {
     id: 'ceramic',
+    shading: 'pbr',
     label: 'Ceramic / Chalk',
     swatchHex: '#AE8E7B',
     baseColorHex: '#FFFFFF',
@@ -91,6 +100,24 @@ export const FINISH_PRESETS: Record<ClayFinishId, FinishSpec> = {
     lift: 0.06,
     bisque: 0.28,
     gain: 0.98,
+  },
+  sculptClay: {
+    id: 'sculptClay',
+    shading: 'matcap',
+    label: 'Clay MatCap',
+    swatchHex: '#C86738',
+    baseColorHex: '#FFFFFF',
+    // Unused by the matcap material (kept so every finish has the full spec shape). The colour
+    // transform is the identity: the MatCap texture supplies all of the shading.
+    roughness: 1,
+    metalness: 0,
+    clearcoat: 0,
+    clearcoatRoughness: 0,
+    envMapIntensity: 0,
+    saturation: 1,
+    lift: 0,
+    bisque: 0,
+    gain: 1,
   },
 };
 

@@ -1,16 +1,31 @@
-// 3D brush stroke engine: turns pointer samples that land on the clay into sculpt / groove /
-// paint strokes in the document store. No Three.js, no DOM — the controller supplies surface
-// raycasts through `StrokeHost`, so the maths below is unit-testable and the controller stays lean.
+// 3D brush stroke engine. A drag on the clay edits the part's `EditableMesh` DIRECTLY, in place,
+// through the headless kernels in `core/mesh/sculptBrushes.ts` - no worker, no document write per
+// frame. The controller supplies surface raycasts, camera-plane points and per-part targets through
+// `StrokeHost`, so everything below is unit-testable without WebGL.
 //
-// One continuous drag = ONE store transaction (begin → many previews → commit | cancel), which is
-// what makes a whole stroke a single undo step and a second-finger cancel an O(1) rollback.
+// One continuous drag = ONE undo step: every touched vertex is remembered by a
+// `StrokeDeltaRecorder` (a second finger or Escape rolls the whole stroke back instantly) and
+// pointer-up commits a single versioned mesh snapshot through `meshUndo`.
 
 import type { Vec3 } from '../core/geometry/transforms';
 import { hexToRgb } from '../core/geometry/colour';
-import type { GrooveStroke } from '../core/sdf/sculptTypes';
-import type { PaintStroke } from '../core/sdf/paintField';
-import { useDocumentStore } from '../store/documentStore';
-import { useUIStore, isBrushTool3D, is3DContext, type GrooveProfileId, type Tool3DId } from '../store/uiStore';
+import type { MeshAdjacency } from '../core/mesh/adjacency';
+import type { EditableMesh } from '../core/mesh/editableMesh';
+import { StrokeDeltaRecorder } from '../core/mesh/meshDelta';
+import {
+  applyCreaseDab,
+  applyGrabDelta,
+  applyPaintDab,
+  applyPullPushDab,
+  applySmoothDab,
+  beginGrabSession,
+  interpolateStrokeSteps,
+  type GrabSession,
+} from '../core/mesh/sculptBrushes';
+import type { SpatialGrid } from '../core/mesh/spatialGrid';
+import type { ShapeKind, ShapeParams } from '../core/sdf/types';
+import { commitMeshStroke } from '../store/meshUndo';
+import { useUIStore, isBrushTool3D, type GrooveProfileId, type Tool3DId } from '../store/uiStore';
 
 export type BrushToolId = 'pull' | 'push' | 'smooth' | 'grab' | 'groove' | 'paint';
 export type SamplePointerType = 'mouse' | 'pen' | 'touch';
@@ -26,20 +41,23 @@ export const BRUSH_LABELS: Readonly<Record<BrushToolId, string>> = {
 };
 
 /** Stamps are spaced at most this fraction of the brush radius apart (no scalloped dots). */
-export const STAMP_SPACING_FRACTION = 0.35;
+export const STAMP_SPACING_FRACTION = 0.2;
 /** Groove points are recorded at least this far apart (mm). */
 export const GROOVE_MIN_SPACING_MM = 1.2;
 /** A second finger inside this window of a touch stroke starting rolls the stroke back. */
 export const ACCIDENT_CANCEL_MS = 120;
-/** Per-stamp share of the brush strength, so a stroke of overlapping stamps builds up gently. */
-const BUILD_STAMP_GAIN = 0.5;
-const MAX_STAMPS_PER_SAMPLE = 10;
+const MAX_STEPS_PER_SAMPLE = 12;
 const PAINT_OPACITY = 0.9;
-const ZERO_BOX = { min: [0, 0, 0], max: [0, 0, 0] } as const;
 
 export interface SurfaceHit {
   readonly point: Vec3;
   readonly normal: Vec3;
+}
+
+/** A brush-eligible surface hit: the part, which side (primary / X-mirrored twin), world point + normal. */
+export interface BrushHit extends SurfaceHit {
+  readonly partId: string;
+  readonly mirrored: boolean;
 }
 
 export interface InputSample {
@@ -63,11 +81,36 @@ export interface BrushSettings {
   readonly paintColour: string;
 }
 
-/** What the controller provides: surface raycasts and stroke lifecycle hooks. */
+/** One part prepared for direct editing: its live mesh, caches and world ↔ local mapping. */
+export interface SculptTarget {
+  readonly partId: string;
+  readonly mesh: EditableMesh;
+  readonly adjacency: MeshAdjacency;
+  readonly grid: SpatialGrid;
+  /** The part renders its own X-mirrored twin (shares the mesh, so edits show on both sides). */
+  readonly partMirrorX: boolean;
+  /** World point → mesh-local point (`twinSide` = through the mirrored twin's matrix). */
+  toLocalPoint(world: Vec3, twinSide: boolean): Vec3;
+  /** World VECTOR → mesh-local vector (no translation, not normalised). */
+  toLocalVector(world: Vec3, twinSide: boolean): Vec3;
+  /** World brush radius → mesh-local radius. */
+  localRadius(worldRadius: number): number;
+  /** Re-uploads the edited attributes (positions + normals, or colours) and re-fits bounds. */
+  markDirty(flags: { positions?: boolean; normals?: boolean; colors?: boolean }): void;
+}
+
+/** What the controller provides: raycasts, camera helpers, part targets and lifecycle hooks. */
 export interface StrokeHost {
-  raycast(clientX: number, clientY: number): SurfaceHit | null;
+  /** Nearest brush-eligible hit under the pointer, optionally restricted to one part. */
+  raycast(clientX: number, clientY: number, partId?: string): BrushHit | null;
   /** Intersection of the pointer ray with the camera-parallel plane through `through`. */
-  dragPoint(clientX: number, clientY: number, through: Vec3): Vec3 | null;
+  planePoint(clientX: number, clientY: number, through: Vec3): Vec3 | null;
+  /** Unit vector from the scene toward the camera. */
+  cameraDir(): Vec3;
+  /** Makes the part sculpt-ready (private mesh + adjacency + grid), or null if it cannot be edited. */
+  acquire(partId: string): SculptTarget | null;
+  /** The viewport keeps the live mesh when the stroke commits (no rebuild from the snapshot). */
+  adopt(partId: string, shape: ShapeKind, params: ShapeParams): void;
   onStrokeStart(): void;
   onStrokeEnd(): void;
   /** Cursor feedback (hover ring) while a stroke is live. */
@@ -120,35 +163,24 @@ export function stampPath(from: Vec3 | null, to: Vec3, spacing: number, maxCount
   if (from === null) return [to];
   const d = dist(from, to);
   if (!(d > 1e-6) || !(spacing > 0)) return d > 1e-6 ? [to] : [];
-  const n = Math.min(maxCount, Math.max(1, Math.ceil(d / spacing)));
-  const out: Vec3[] = [];
-  for (let i = 1; i <= n; i++) {
-    const t = i / n;
-    out.push([
-      from[0] + (to[0] - from[0]) * t,
-      from[1] + (to[1] - from[1]) * t,
-      from[2] + (to[2] - from[2]) * t,
-    ]);
-  }
-  return out;
-}
-
-let strokeCounter = 0;
-function nextStrokeId(prefix: string): string {
-  strokeCounter += 1;
-  return `${prefix}-${Date.now().toString(36)}-${strokeCounter}`;
+  return interpolateStrokeSteps(from, to, spacing, maxCount);
 }
 
 // ---------------------------------------------------------------------------
 // Store bridge
 // ---------------------------------------------------------------------------
 
-/** The brush the 3D canvas should act on right now, or `null` (orbit / pick only). */
+/**
+ * The brush the 3D canvas should act on right now, or `null` (orbit / pick only). A brush tool is
+ * live whenever the 3D pane is visible: Split mode no longer hides it behind the left rail's 2D / 3D
+ * context, so dragging on the clay always sculpts or paints.
+ */
 export function readActiveBrush(): BrushToolId | null {
   const ui = useUIStore.getState();
-  if (!is3DContext(ui)) return null;
   const tool: Tool3DId = ui.activeTool3D;
-  return isBrushTool3D(tool) ? (tool as BrushToolId) : null;
+  if (!isBrushTool3D(tool)) return null;
+  const pane3dVisible = ui.compact ? ui.compactFocus === '3d' : ui.viewMode !== '2d';
+  return pane3dVisible ? (tool as BrushToolId) : null;
 }
 
 export function readBrushSettings(): BrushSettings {
@@ -181,15 +213,31 @@ export function ringRadii(tool: BrushToolId, s: BrushSettings): { radius: number
 // Stroke engine
 // ---------------------------------------------------------------------------
 
+const reflectPoint = (p: Vec3): Vec3 => [-p[0], p[1], p[2]];
+
+function normalised(v: Vec3, fallback: Vec3): Vec3 {
+  const l = Math.hypot(v[0], v[1], v[2]);
+  return l > 1e-12 ? [v[0] / l, v[1] / l, v[2] / l] : fallback;
+}
+
 export class SculptInput {
   private tool: BrushToolId | null = null;
+  private target: SculptTarget | null = null;
+  private recorder: StrokeDeltaRecorder | null = null;
   private started = 0;
   private type: SamplePointerType = 'mouse';
+  /** Which side of the part the stroke began on (primary / X-mirrored twin). */
+  private twinSide = false;
 
-  private lastStamp: Vec3 | null = null;
-  private grabPrev: Vec3 | null = null;
-  private points: Vec3[] = [];
-  private strokeId = '';
+  private lastWorld: Vec3 | null = null;
+  /** Screen position of the previous sample (to re-project sub-steps onto the surface). */
+  private lastClient: [number, number] | null = null;
+  private strokeAlpha = new Map<number, number>();
+
+  // Grab
+  private grab: GrabSession | null = null;
+  private grabOrigin: Vec3 | null = null;
+  private grabHasMirror = false;
 
   constructor(
     private readonly host: StrokeHost,
@@ -208,165 +256,252 @@ export class SculptInput {
     return this.type;
   }
 
-  /** Starts a stroke if the pointer is on the clay. Returns false on a miss (caller orbits). */
+  /** Starts a stroke if the pointer is on editable clay. Returns false on a miss (caller orbits). */
   begin(tool: BrushToolId, sample: InputSample, now: number = performance.now()): boolean {
     const hit = this.host.raycast(sample.clientX, sample.clientY);
     if (!hit) return false;
-
-    const doc = useDocumentStore.getState();
-    if (tool === 'groove') doc.beginGroovePreview();
-    else if (tool === 'paint') doc.beginPaintPreview();
-    else doc.beginSculptPreview();
+    const target = this.host.acquire(hit.partId);
+    if (!target) return false;
 
     this.tool = tool;
+    this.target = target;
+    this.recorder = new StrokeDeltaRecorder(tool === 'paint' ? 'color' : 'position');
     this.started = now;
     this.type = sample.pointerType;
-    this.lastStamp = null;
-    this.grabPrev = hit.point;
-    this.points = [];
-    this.strokeId = nextStrokeId(tool);
+    this.twinSide = hit.mirrored;
+    this.lastWorld = hit.point;
+    this.lastClient = [sample.clientX, sample.clientY];
+    this.strokeAlpha = new Map();
+    this.grab = null;
+    this.grabOrigin = null;
     this.host.onStrokeStart();
-    this.apply(tool, hit, sample);
-    this.host.onCursor(hit, this.readSettings(), tool);
+
+    const settings = this.readSettings();
+    if (tool === 'grab') {
+      this.beginGrab(hit, settings, sample);
+    } else {
+      this.dabAt(tool, hit.point, hit.point, settings, sample);
+      this.flush();
+    }
+    this.host.onCursor(hit, settings, tool);
     return true;
   }
 
-  /** Feeds (coalesced) samples. Raycasts every sample so fast Pencil strokes stay continuous. */
+  /** Feeds (coalesced) samples; each one is sub-stepped so fast Pencil strokes stay continuous. */
   move(samples: readonly InputSample[]): void {
     const tool = this.tool;
-    if (tool === null || samples.length === 0) return;
-    let lastHit: SurfaceHit | null = null;
+    const target = this.target;
+    if (tool === null || target === null || samples.length === 0) return;
+    const settings = this.readSettings();
+    let cursor: BrushHit | null = null;
+
     for (const sample of samples) {
       if (tool === 'grab') {
-        const prev = this.grabPrev;
-        if (!prev) continue;
-        const next = this.host.dragPoint(sample.clientX, sample.clientY, prev);
-        if (next) {
-          this.applyGrab(prev, next, sample);
-          lastHit = { point: next, normal: [0, 1, 0] };
-        }
+        this.moveGrab(sample, settings);
         continue;
       }
-      const hit = this.host.raycast(sample.clientX, sample.clientY);
-      if (!hit) continue; // sliding off the clay: skip, the stroke continues when it returns
-      lastHit = hit;
-      this.apply(tool, hit, sample);
+      const last = this.lastWorld;
+      if (!last) continue;
+      const hit = this.host.raycast(sample.clientX, sample.clientY, target.partId);
+      let next: Vec3 | null;
+      if (hit) {
+        next = hit.point;
+        cursor = hit;
+      } else {
+        // Slipped off a curved silhouette: keep dragging on the camera plane through the last hit.
+        next = this.host.planePoint(sample.clientX, sample.clientY, last);
+      }
+      if (!next) continue;
+      const eff = effectiveBrush(settings, sample);
+      const spacing = STAMP_SPACING_FRACTION * (tool === 'groove' ? settings.grooveWidth * 0.5 : eff.radius);
+      const lastClient = this.lastClient;
+      const chord = interpolateStrokeSteps(last, next, spacing, MAX_STEPS_PER_SAMPLE);
+      let from = last;
+      for (let k = 0; k < chord.length; k++) {
+        let p: Vec3 = chord[k]!;
+        if (lastClient && k < chord.length - 1) {
+          // Re-project each interior step onto the surface (screen-space lerp + raycast) so a fast
+          // flick over a curved part follows the clay instead of cutting across the chord.
+          const t = (k + 1) / chord.length;
+          const onSurface = this.host.raycast(
+            lastClient[0] + (sample.clientX - lastClient[0]) * t,
+            lastClient[1] + (sample.clientY - lastClient[1]) * t,
+            target.partId,
+          );
+          if (onSurface) p = onSurface.point;
+        }
+        this.dabAt(tool, from, p, settings, sample);
+        from = p;
+      }
+      this.lastWorld = from;
+      this.lastClient = [sample.clientX, sample.clientY];
     }
-    if (tool !== 'grab' && lastHit) this.host.onCursor(lastHit, this.readSettings(), tool);
+    this.flush();
+    if (cursor) this.host.onCursor(cursor, settings, tool);
   }
 
-  /** Pointer up: commit the whole stroke as ONE undo step. */
+  /** Pointer up: commit the whole stroke as ONE undo step (nothing changed = no step). */
   end(): void {
     const tool = this.tool;
-    if (tool === null) return;
-    const doc = useDocumentStore.getState();
-    if (tool === 'groove') doc.commitGrooveStroke();
-    else if (tool === 'paint') doc.commitPaintStroke();
-    else doc.commitSculptStroke(BRUSH_LABELS[tool]);
+    const target = this.target;
+    const recorder = this.recorder;
+    if (tool === null || target === null || recorder === null) return;
+    const changed = recorder.finalize(target.mesh, target.partId) !== null;
+    if (changed) {
+      commitMeshStroke(target.partId, target.mesh, BRUSH_LABELS[tool], (patch) =>
+        this.host.adopt(target.partId, patch.shape, patch.params),
+      );
+    }
     this.reset();
   }
 
-  /** Accidental stroke (second finger) / pointercancel: roll everything back. */
+  /** Accidental stroke (second finger) / pointercancel / Escape: restore every touched vertex. */
   cancel(): void {
-    const tool = this.tool;
-    if (tool === null) return;
-    const doc = useDocumentStore.getState();
-    if (tool === 'groove') doc.cancelGrooveStroke();
-    else if (tool === 'paint') doc.cancelPaintStroke();
-    else doc.cancelSculptStroke();
+    const target = this.target;
+    const recorder = this.recorder;
+    if (this.tool === null || target === null || recorder === null) return;
+    if (recorder.count > 0) {
+      recorder.rollback(target.mesh, target.adjacency, target.grid);
+      target.markDirty({ positions: true, normals: true, colors: true });
+    }
     this.reset();
   }
 
   private reset(): void {
     this.tool = null;
-    this.lastStamp = null;
-    this.grabPrev = null;
-    this.points = [];
+    this.target = null;
+    this.recorder = null;
+    this.lastWorld = null;
+    this.lastClient = null;
+    this.grab = null;
+    this.grabOrigin = null;
+    this.strokeAlpha = new Map();
     this.host.onStrokeEnd();
   }
 
-  private apply(tool: BrushToolId, hit: SurfaceHit, sample: InputSample): void {
-    const s = this.readSettings();
-    const doc = useDocumentStore.getState();
-    const eff = effectiveBrush(s, sample);
+  /** Uploads whatever the dabs since the last flush changed (once per move event). */
+  private flush(): void {
+    const target = this.target;
+    const tool = this.tool;
+    if (!target || !tool) return;
+    if (tool === 'paint') target.markDirty({ colors: true });
+    else target.markDirty({ positions: true, normals: true });
+  }
 
-    switch (tool) {
-      case 'pull':
-      case 'push':
-      case 'smooth': {
-        const gain = tool === 'smooth' ? 1 : BUILD_STAMP_GAIN;
-        const path = stampPath(
-          this.lastStamp,
-          hit.point,
-          STAMP_SPACING_FRACTION * eff.radius,
-          MAX_STAMPS_PER_SAMPLE,
-        );
-        for (const p of path) {
-          doc.previewSculptStamp(tool, {
-            center: p,
-            radius: eff.radius,
-            strength: eff.strength * gain,
-            mirrorX: s.mirrorX,
-          });
+  // -------------------------------------------------------------------------
+  // Dabs
+  // -------------------------------------------------------------------------
+
+  /** One brush application at world point `to` (`from` = the previous dab, for the groove segment). */
+  private dabAt(tool: BrushToolId, from: Vec3, to: Vec3, s: BrushSettings, sample: InputSample): void {
+    const target = this.target;
+    const recorder = this.recorder;
+    if (!target || !recorder) return;
+    const eff = effectiveBrush(s, sample);
+    const cam = this.host.cameraDir();
+    const mirrorToo = s.mirrorX && !target.partMirrorX;
+
+    const run = (a: Vec3, b: Vec3, camera: Vec3, twin: boolean): void => {
+      const localB = target.toLocalPoint(b, twin);
+      const camLocal = normalised(target.toLocalVector(camera, twin), [0, 0, 1]);
+      switch (tool) {
+        case 'pull':
+        case 'push':
+          applyPullPushDab(
+            target.mesh,
+            target.adjacency,
+            target.grid,
+            localB,
+            target.localRadius(eff.radius),
+            eff.strength,
+            tool === 'pull' ? 1 : -1,
+            camLocal,
+            recorder,
+          );
+          break;
+        case 'smooth':
+          applySmoothDab(target.mesh, target.adjacency, target.grid, localB, target.localRadius(eff.radius), eff.strength, recorder);
+          break;
+        case 'groove': {
+          const localA = target.toLocalPoint(a, twin);
+          applyCreaseDab(
+            target.mesh,
+            target.adjacency,
+            target.grid,
+            localA,
+            localB,
+            target.localRadius(s.grooveWidth * 0.5),
+            1,
+            target.localRadius(s.grooveDepth),
+            s.grooveProfile,
+            camLocal,
+            recorder,
+          );
+          break;
         }
-        this.lastStamp = hit.point;
-        return;
+        case 'paint': {
+          const rgb = hexToRgb(s.paintColour) ?? [0.24, 0.42, 0.51];
+          const opacity =
+            sample.pointerType === 'pen' && sample.pressure > 0
+              ? clamp((PAINT_OPACITY * pressureStrengthFactor(sample.pressure)) / 1.15, 0.2, PAINT_OPACITY)
+              : PAINT_OPACITY;
+          applyPaintDab(
+            target.mesh,
+            target.grid,
+            localB,
+            target.localRadius(eff.radius),
+            rgb,
+            opacity,
+            s.softness,
+            this.strokeAlpha,
+            recorder,
+          );
+          break;
+        }
+        case 'grab':
+          break;
       }
-      case 'grab':
-        return; // grab acts on drag deltas (applyGrab), not on the surface hit itself
-      case 'groove': {
-        if (!this.recordPoint(hit.point, GROOVE_MIN_SPACING_MM)) return;
-        const stroke: GrooveStroke = {
-          id: this.strokeId,
-          points: this.points,
-          width: s.grooveWidth,
-          depth: s.grooveDepth,
-          profile: s.grooveProfile,
-          mirrorX: s.mirrorX,
-          bounds: ZERO_BOX,
-        };
-        doc.previewGrooveStroke(stroke);
-        return;
-      }
-      case 'paint': {
-        const radius = eff.radius;
-        if (!this.recordPoint(hit.point, Math.max(0.8, radius * 0.2))) return;
-        const rgb = hexToRgb(s.paintColour) ?? [0.24, 0.42, 0.51];
-        const stroke: PaintStroke = {
-          id: this.strokeId,
-          points: this.points,
-          radius,
-          softness: s.softness,
-          colour: rgb,
-          opacity: PAINT_OPACITY,
-          mirrorX: s.mirrorX,
-          bounds: ZERO_BOX,
-        };
-        doc.previewPaintStroke(stroke);
-        return;
-      }
-    }
+    };
+
+    run(from, to, cam, this.twinSide);
+    if (mirrorToo) run(reflectPoint(from), reflectPoint(to), reflectPoint(cam), false);
   }
 
-  private applyGrab(prev: Vec3, next: Vec3, sample: InputSample): void {
-    if (dist(prev, next) < 0.05) return;
-    const s = this.readSettings();
+  // -------------------------------------------------------------------------
+  // Grab
+  // -------------------------------------------------------------------------
+
+  private beginGrab(hit: BrushHit, s: BrushSettings, sample: InputSample): void {
+    const target = this.target;
+    if (!target) return;
     const eff = effectiveBrush(s, sample);
-    useDocumentStore.getState().previewSculptStamp('grab', {
-      center: prev,
-      to: next,
-      radius: eff.radius,
-      strength: eff.strength,
-      mirrorX: s.mirrorX,
-    });
-    this.grabPrev = next;
+    const mirrorToo = s.mirrorX && !target.partMirrorX;
+    this.grabOrigin = hit.point;
+    this.grabHasMirror = mirrorToo;
+    this.grab = beginGrabSession(
+      target.mesh,
+      target.grid,
+      target.toLocalPoint(hit.point, this.twinSide),
+      target.localRadius(eff.radius),
+      Math.min(1, 0.5 + eff.strength),
+      mirrorToo ? target.toLocalPoint(reflectPoint(hit.point), false) : null,
+    );
   }
 
-  /** Appends a surface point when it is far enough from the last one. */
-  private recordPoint(p: Vec3, minSpacing: number): boolean {
-    const last = this.points[this.points.length - 1];
-    if (last && dist(last, p) < minSpacing) return false;
-    this.points = this.points.concat([p]);
-    return true;
+  /** Drags the captured clay along the camera-facing plane through the grab origin. */
+  private moveGrab(sample: InputSample, s: BrushSettings): void {
+    void s;
+    const target = this.target;
+    const session = this.grab;
+    const origin = this.grabOrigin;
+    const recorder = this.recorder;
+    if (!target || !session || !origin || !recorder) return;
+    const p = this.host.planePoint(sample.clientX, sample.clientY, origin);
+    if (!p) return;
+    const world: Vec3 = [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]];
+    const delta = target.toLocalVector(world, this.twinSide);
+    const mirrorDelta = this.grabHasMirror ? target.toLocalVector(reflectPoint(world), false) : null;
+    applyGrabDelta(session, target.mesh, target.adjacency, target.grid, delta, mirrorDelta, recorder);
+    this.lastWorld = p;
   }
 }

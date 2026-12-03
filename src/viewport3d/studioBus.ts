@@ -11,6 +11,7 @@ import type { CameraProjection, GizmoMode } from '../store/uiStore';
 import type { ExportFormatId, PrintReportResponse } from '../worker/protocol';
 import type { ExportJob, GeometryScheduler } from '../worker/scheduler';
 import type { ViewPreset } from './cameraPresets';
+import type { RemeshOutcome } from './StudioController';
 
 export interface StudioExportOptions {
   /** Quick Look thumbnail packed into a USDZ (PNG bytes). */
@@ -39,6 +40,11 @@ export interface StudioCommands {
   capturePreviewPng(maxSize?: number): string;
   /** Imports STL bytes through the shared worker (`null` before the studio has mounted). */
   importStlBuffer(buffer: ArrayBuffer, name: string): Promise<ImportOutcome> | null;
+  /**
+   * Voxel Remesh: fuses the chosen parts in the worker and resolves with the fused mesh for the
+   * caller to commit (`null` when superseded or before the studio has mounted).
+   */
+  runVoxelRemesh(scope: 'selected' | 'all', detailMm: number, blendMm: number): Promise<RemeshOutcome | null>;
 }
 
 const NOOP_COMMANDS: StudioCommands = {
@@ -55,6 +61,7 @@ const NOOP_COMMANDS: StudioCommands = {
   setPrintHighlights: () => undefined,
   capturePreviewPng: () => '',
   importStlBuffer: () => null,
+  runVoxelRemesh: () => Promise.resolve(null),
 };
 
 let active: StudioCommands | null = null;
@@ -82,6 +89,8 @@ export const studioBus: StudioCommands = {
   setPrintHighlights: (report) => active?.setPrintHighlights(report),
   capturePreviewPng: (maxSize) => active?.capturePreviewPng(maxSize) ?? '',
   importStlBuffer: (buffer, name) => active?.importStlBuffer(buffer, name) ?? null,
+  runVoxelRemesh: (scope, detail, blend) =>
+    active?.runVoxelRemesh(scope, detail, blend) ?? Promise.resolve(null),
 };
 
 export { NOOP_COMMANDS };

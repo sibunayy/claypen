@@ -17,6 +17,9 @@ export function resolvePartColour(
   out: [number, number, number],
 ): void {
   const c = part.colour;
+  // Painted sculpted / imported meshes: the colour is the vertex paint of the closest surface point.
+  const bvh = part.bvh;
+  if (bvh !== undefined && bvh.hasColours && bvh.queryColour(lx, ly, lz, out)) return;
   const pupil = part.params.pupilColour;
   if (part.shape === 'eyes' && pupil) {
     const w = pupilWeight(part.params, lx, ly, lz);

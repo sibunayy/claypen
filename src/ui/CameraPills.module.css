@@ -1,8 +1,12 @@
 /* Camera orientation pills: glass recipe, bottom-centre of the 3D pane. */
 .wrap {
   position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
+  /* Centred with auto margins (not left:50% + translate) so the shrink-to-fit width is the whole
+     pane rather than its right half. Never wider than the pane: the pills wrap, never scroll. */
+  left: calc(var(--safe-left) + var(--space-16));
+  right: calc(var(--safe-right) + var(--space-16));
+  width: fit-content;
+  margin: 0 auto;
   bottom: calc(var(--safe-bottom) + var(--space-16));
   z-index: 2;
 }
@@ -26,11 +30,15 @@
 }
 
 .bar {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: var(--space-4);
+  max-width: 100%;
   padding: var(--space-4);
-  border-radius: var(--radius-pill);
+  overflow: hidden;
+  border-radius: 28px;
   background: var(--surface-glass);
   backdrop-filter: var(--backdrop-blur);
   -webkit-backdrop-filter: var(--backdrop-blur);
@@ -39,7 +47,7 @@
 }
 
 .pill {
-  min-height: 40px;
+  min-height: 44px;
   min-width: 44px;
   padding: 0 var(--space-8);
   border: none;
@@ -72,6 +80,12 @@
   height: 20px;
   margin: 0 var(--space-2, 2px);
   background: var(--hairline);
+}
+
+@media (max-width: 520px) {
+  .divider {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

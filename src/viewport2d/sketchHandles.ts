@@ -39,6 +39,9 @@ export interface HandleDesc {
   radiusPx: number;
 }
 
+/** Smallest drawn radius of a Reshape point (the touch hit reach adds the pointer slop on top). */
+export const MIN_VERTEX_RADIUS_PX = 7;
+
 const MIN_SCALE = 0.05;
 const MAX_FACTOR = 30;
 const THICKNESS_MIN = 0.5;
@@ -47,7 +50,7 @@ const ROTATE_SNAP_DEG = 15;
 const ROTATE_SNAP_WINDOW_DEG = 2.5;
 
 export function isNativeRound(part: ScenePart): boolean {
-  return part.shape === 'limb' || part.shape === 'eyes' || part.shape === 'smile';
+  return part.shape === 'limb' || part.shape === 'pipe' || part.shape === 'eyes' || part.shape === 'smile';
 }
 
 /** Handles available for `part` in the current view / tool, ordered by hit priority. */
@@ -73,7 +76,8 @@ export function buildHandles(
         const b = world[(i + 1) % world.length];
         if (a && b) spacing = Math.min(spacing, Math.hypot(b[0] - a[0], b[1] - a[1]) * zoom);
       }
-      const vertexRadius = Math.max(4, Math.min(7, spacing * 0.42));
+      // Never smaller than 7 px: a fingertip must be able to find and grab a point on iPad.
+      const vertexRadius = Math.max(MIN_VERTEX_RADIUS_PX, Math.min(9, spacing * 0.42));
       for (let i = 0; i < world.length; i++) {
         const w = world[i];
         if (!w) continue;

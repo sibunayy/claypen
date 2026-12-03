@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { hasAsset, putAsset } from '../assets/assetStore';
 import {
   addPart as addPartToDoc,
   assignPartToGroup,
@@ -6,8 +7,11 @@ import {
   createGroup,
   createStarterDocument,
   getPart,
+  getPartIndex,
   isParametricKind,
   nextPartId,
+  nextPartName,
+  removePart as removePartFromDoc,
   setFinish as setDocFinish,
   setFlattenBase as setDocFlattenBase,
   setPartCutOut,
@@ -34,9 +38,11 @@ import {
   getTopLevelSelection,
   isEffectivelyLocked,
 } from '../core/document/hierarchy';
+import { createSculptedMeshPart } from '../core/document/factories';
 import { compiledOperation } from '../core/document/toSceneParts';
 import type { ClayDocument, DocumentPart, FinishId, PartGroup, PartPatch } from '../core/document/types';
 import type { Vec3 } from '../core/geometry/transforms';
+import { computeMeshBounds, type EditableMesh } from '../core/mesh/editableMesh';
 import {
   beginPreview,
   cancelPreview,
@@ -104,6 +110,22 @@ export interface AddPartOptions {
   select?: boolean;
 }
 
+/** One step of a multi-part mesh edit (slice results, remesh): applied in order, ONE undo entry. */
+export type MeshEditOp =
+  | { readonly kind: 'update'; readonly id: string; readonly patch: PartPatch }
+  | { readonly kind: 'remove'; readonly id: string }
+  | { readonly kind: 'add'; readonly part: DocumentPart; readonly index?: number };
+
+let remeshCounter = 0;
+
+/** `remesh-<time>` (the spec'd id), with a counter suffix only if two land in the same millisecond. */
+function newRemeshAssetId(): string {
+  const base = `remesh-${Date.now()}`;
+  if (!hasAsset(base)) return base;
+  remeshCounter += 1;
+  return `${base}-${remeshCounter}`;
+}
+
 export interface DocumentStoreState extends StrokeSlice {
   history: HistoryState;
   /** Primary (single-part) selection kept in sync for the Inspector / legacy UI. */
@@ -130,6 +152,23 @@ export interface DocumentStoreState extends StrokeSlice {
   duplicateSelection: () => void;
   toggleCutOut: (id?: string) => void;
   toggleMirror: (id?: string) => void;
+  /**
+   * Commits a direct sculpt / paint stroke as ONE undo step: `patch` points the part at its new
+   * mesh version (`shape: 'sculptedMesh'` + `params.assetId`). Selection is left alone.
+   */
+  commitMeshEdit: (id: string, patch: PartPatch, label: string) => void;
+  /**
+   * Applies several part edits (update / remove / add) as ONE undo step and optionally selects
+   * `selection` afterwards (Slice results). Returns false when nothing changed.
+   */
+  applyMeshEdits: (ops: readonly MeshEditOp[], label: string, selection?: readonly string[]) => boolean;
+  /**
+   * Voxel Remesh commit: stores the fused WORLD-space `mesh` as `remesh-<time>`, then replaces
+   * every part in `targetIds` with ONE new sculpted piece centred on the mesh centroid (its
+   * vertices shifted by -centroid so the gizmo pivot sits in the middle) - ONE undo step.
+   * Returns the new part id, or null when the mesh is empty.
+   */
+  commitVoxelRemesh: (mesh: EditableMesh, targetIds: readonly string[]) => string | null;
   toggleVisible: (id?: string) => void;
   toggleLocked: (id?: string) => void;
   /** `groupId` undefined → new group; string → assign to it; null → ungroup. */
@@ -406,6 +445,74 @@ export const useDocumentStore = create<DocumentStoreState>((set, get) => {
         (d, part) => setPartCutOut(d, part.id, compiledOperation(part) !== 'subtract'),
         (part) => (compiledOperation(part) === 'subtract' ? `Fill ${part.name}` : `Cut Out ${part.name}`),
       ),
+
+    commitMeshEdit: (id, patch, label) => {
+      const d = get().history.present;
+      if (!getPart(d, id)) return;
+      commitEdit(updatePart(d, id, patch), label);
+    },
+
+    applyMeshEdits: (ops, label, selection) => {
+      let next = get().history.present;
+      for (const op of ops) {
+        if (op.kind === 'update') next = updatePart(next, op.id, op.patch);
+        else if (op.kind === 'remove') next = removePartFromDoc(next, op.id);
+        else next = addPartToDoc(next, op.part, op.index);
+      }
+      if (next === get().history.present) return false;
+      commitEdit(next, label, selection);
+      return true;
+    },
+
+    commitVoxelRemesh: (mesh, targetIds) => {
+      if (mesh.indices.length < 3 || mesh.positions.length < 9) return null;
+      const d = doc();
+      const bounds = computeMeshBounds(mesh.positions);
+      const centre: [number, number, number] = [
+        (bounds.min[0] + bounds.max[0]) * 0.5,
+        (bounds.min[1] + bounds.max[1]) * 0.5,
+        (bounds.min[2] + bounds.max[2]) * 0.5,
+      ];
+      // Local vertices are centred on the new part's pivot; the part itself sits at `centre`.
+      const positions = new Float32Array(mesh.positions.length);
+      for (let i = 0; i < positions.length; i += 3) {
+        positions[i] = mesh.positions[i]! - centre[0];
+        positions[i + 1] = mesh.positions[i + 1]! - centre[1];
+        positions[i + 2] = mesh.positions[i + 2]! - centre[2];
+      }
+      const local = computeMeshBounds(positions);
+      const assetId = newRemeshAssetId();
+      putAsset(
+        {
+          assetId,
+          name: 'Remeshed Clay',
+          positions,
+          indices: mesh.indices,
+          colors: mesh.colors,
+          bounds: { min: [...local.min], max: [...local.max] },
+          triangleCount: mesh.indices.length / 3,
+        },
+        { persist: false },
+      );
+
+      const targets = targetIds.filter((id) => getPart(d, id) !== undefined);
+      const firstIndex = targets.reduce((lo, id) => Math.min(lo, getPartIndex(d, id)), d.parts.length);
+      let next = d;
+      for (const id of targets) next = removePartFromDoc(next, id);
+      const id = nextPartId(next, 'remesh');
+      const sample = targets.length > 0 ? getPart(d, targets[0] ?? '') : undefined;
+      const part = createSculptedMeshPart(assetId, {
+        id,
+        name: nextPartName(next, 'Remeshed Clay'),
+        position: centre,
+        meshMin: local.min,
+        meshMax: local.max,
+        ...(sample ? { colour: sample.colour } : {}),
+      });
+      next = addPartToDoc(next, part, Math.min(firstIndex, next.parts.length));
+      commitEdit(next, targets.length > 1 ? 'Voxel Remesh' : 'Voxel Remesh Part', [id]);
+      return id;
+    },
 
     toggleMirror: (id) =>
       editNode(

@@ -11,6 +11,7 @@ import {
   createPrintSpaceSdf,
   type PrintMeshInput,
 } from '../core/print/printMesh';
+import { buildVoxelRemeshAsync } from '../core/print/voxelRemesh';
 import { deserializePaintField } from '../core/sdf/paintField';
 import { deserializeSculptField } from '../core/sdf/sculptField';
 import { finishColour } from '../store/finishes';
@@ -24,6 +25,8 @@ import type {
   PrintReportResponse,
   RegisterAssetRequest,
   StlParsedResponse,
+  VoxelRemeshedResponse,
+  VoxelRemeshRequest,
 } from './protocol';
 
 export interface JobContext {
@@ -42,7 +45,7 @@ export function runRegisterAsset(
   msg: RegisterAssetRequest,
   registry: WorkerAssetRegistry,
 ): JobOutput<AssetRegisteredResponse> {
-  const bvh = registry.register(msg.assetId, msg.positions, msg.indices);
+  const bvh = registry.register(msg.assetId, msg.positions, msg.indices, msg.colors);
   return {
     response: {
       type: 'assetRegistered',
@@ -122,6 +125,42 @@ export async function runPrintCheck(
     );
   }
   return { response: { type: 'printReport', jobId: msg.jobId, report }, transfer };
+}
+
+/**
+ * Voxel Remesh: fuses the requested parts (Cut Outs included) into ONE watertight indexed mesh and
+ * ships its typed arrays back zero-copy. `null` = cancelled.
+ */
+export async function runVoxelRemesh(
+  msg: VoxelRemeshRequest,
+  ctx: JobContext,
+): Promise<JobOutput<VoxelRemeshedResponse> | null> {
+  const result = await buildVoxelRemeshAsync(
+    {
+      parts: ctx.registry.resolve(msg.parts),
+      voxelSizeMm: msg.voxelSizeMm,
+      blendRadiusMm: msg.blendRadiusMm,
+    },
+    ctx.shouldAbort,
+    ctx.yieldFn,
+  );
+  if (!result || ctx.shouldAbort()) return null;
+  const { mesh } = result;
+  return {
+    response: {
+      type: 'voxelRemeshed',
+      jobId: msg.jobId,
+      positions: mesh.positions,
+      normals: mesh.normals,
+      colors: mesh.colors,
+      indices: mesh.indices,
+      bounds: mesh.bounds,
+      triangleCount: result.triangleCount,
+      requestedVoxelSizeMm: result.requestedVoxelSizeMm,
+      voxelSizeMm: result.voxelSizeMm,
+    },
+    transfer: [mesh.positions.buffer, mesh.normals.buffer, mesh.colors.buffer, mesh.indices.buffer],
+  };
 }
 
 /** Meshes at crisp print resolution and encodes the requested format. `null` = cancelled. */

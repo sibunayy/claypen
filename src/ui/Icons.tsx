@@ -242,6 +242,39 @@ export function IconTransform(props: IconProps) {
   );
 }
 
+/** Slice: a dashed cutting line running across a round piece of clay. */
+export function IconSlice(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M17.2 9.6A6.4 6.4 0 1 0 8 18.4" />
+      <path d="M4 20 20 4" strokeDasharray="2.4 2.8" />
+      <path d="M13.5 17.6a6.4 6.4 0 0 0 3.7-8" opacity="0.45" />
+    </svg>
+  );
+}
+
+/** Pipe: a smooth tube with rounded ends. */
+export function IconPipe(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M4.2 15.4c1.2-5.6 5.6-3.4 7.5-6.2 1.4-2 3.2-2.6 6.6-2.2" />
+      <path d="M6.2 18.6c4.6-.3 6.4-3 8-5.4 1.2-1.7 2.7-2.3 5.4-2" />
+      <path d="M4.2 15.4a1.6 1.6 0 0 0 2 3.2" />
+      <path d="M18.3 7a1.6 1.6 0 0 1 1.7 4.2" />
+    </svg>
+  );
+}
+
+/** Voxel Remesh: two lumps fused into one clean outline. */
+export function IconRemesh(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M12 7.4A5.5 5.5 0 1 0 12 16.6 5.5 5.5 0 1 0 12 7.4Z" />
+      <path d="M12 9.8v4.4" strokeDasharray="1.6 2" opacity="0.55" />
+    </svg>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Milestone 3 — views, part actions, inspector affordances
 // ---------------------------------------------------------------------------

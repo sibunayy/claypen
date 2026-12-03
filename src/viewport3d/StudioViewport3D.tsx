@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { getCutOutWireframeParts, documentToSceneParts } from '../core/document/toSceneParts';
+import { getCutOutWireframeParts } from '../core/document/toSceneParts';
 import type { ScenePart } from '../core/sdf/types';
 import { useDocumentStore } from '../store/documentStore';
 import { useUIStore } from '../store/uiStore';
 import { CameraPills } from '../ui/CameraPills';
 import { measurePaneInsets, type PaneInsets } from '../ui/measureObstruction';
+import { PipeQuickBar } from '../ui/PipeQuickBar';
 import { SculptQuickBar } from '../ui/SculptQuickBar';
+import { SliceQuickBar } from '../ui/SliceQuickBar';
 import { TransformQuickBar } from '../ui/TransformQuickBar';
+import { SliceOverlay } from './SliceOverlay';
 import { StudioController } from './StudioController';
 import { registerStudioCommands } from './studioBus';
 import styles from './StudioViewport3D.module.css';
@@ -94,14 +97,14 @@ export function StudioViewport3D() {
           setPrintHighlights: (report) => controller?.setPrintHighlights(report),
           capturePreviewPng: (maxSize) => controller?.capturePreviewPng(maxSize) ?? '',
           importStlBuffer: (buffer, name) => controller?.importStlBuffer(buffer, name) ?? null,
+          runVoxelRemesh: (scope, detail, blend) =>
+            controller?.runVoxelRemesh(scope, detail, blend) ?? Promise.resolve(null),
         });
         controller.setProjectionMode(useUIStore.getState().cameraProjection);
         controller.setInsets(measurePaneInsets(root));
         const state = useDocumentStore.getState();
-        controller.setParts(documentToSceneParts(state.history.present), true, {
-          sculptField: state.history.present.sculptField,
-          paintField: state.history.present.paintField,
-        });
+        controller.setFinish(state.history.present.finish);
+        controller.syncDocument(state.history.present, { reframe: true });
         controller.setPickedPartId(state.selectedPartId);
         controller.setCutOutGhost(
           getCutOutWireframeParts(state.history.present, state.selectedPartId),
@@ -121,14 +124,12 @@ export function StudioViewport3D() {
     };
   }, []);
 
-  // Live document -> 3D. Imperative subscription (no React re-render): only geometry-affecting
-  // changes (a different compiled part list) remesh; selection / finish / tool changes never do.
+  // Live document -> 3D. Imperative subscription (no React re-render). A new document state goes
+  // through `MeshSceneManager.syncDocument`: transform edits rewrite GPU matrices (0 ms) and
+  // geometry edits recompile only the touched part (< 3 ms). No worker, no voxel rebuild.
   useEffect(() => {
     const initial = useDocumentStore.getState();
-    let lastParts: readonly ScenePart[] = documentToSceneParts(initial.history.present);
-    let lastSculpt = initial.history.present.sculptField;
-    let lastPaint = initial.history.present.paintField;
-    let lastPatchSeq = initial.meshPatchSeq;
+    let lastDoc = initial.history.present;
     let lastGhost: readonly ScenePart[] = [];
     let lastSelected: string | null = null;
     let lastSelectedIds: readonly string[] = initial.selectedIds;
@@ -139,34 +140,9 @@ export function StudioViewport3D() {
       if (!controller) return;
       const doc = state.history.present;
 
-      const parts = documentToSceneParts(doc);
-      const fieldsChanged = doc.sculptField !== lastSculpt || doc.paintField !== lastPaint;
-      const patchRequested = state.meshPatchSeq !== lastPatchSeq && state.lastDirtyBounds !== null;
-      lastPatchSeq = state.meshPatchSeq;
-
-      if (!sameParts(parts, lastParts)) {
-        lastParts = parts;
-        lastSculpt = doc.sculptField;
-        lastPaint = doc.paintField;
-        controller.setParts(parts, true, {
-          reframe: false,
-          sculptField: doc.sculptField,
-          paintField: doc.paintField,
-        });
-      } else if (fieldsChanged) {
-        lastSculpt = doc.sculptField;
-        lastPaint = doc.paintField;
-        if (patchRequested && state.lastDirtyBounds) {
-          // Live stroke / rollback: remesh only the chunks under the dirty region.
-          controller.patchClay(parts, state.lastDirtyBounds, doc.sculptField, doc.paintField);
-        } else {
-          // Undo / redo / clear: region unknown, so rebuild once.
-          controller.setParts(parts, true, {
-            reframe: false,
-            sculptField: doc.sculptField,
-            paintField: doc.paintField,
-          });
-        }
+      if (doc !== lastDoc) {
+        lastDoc = doc;
+        controller.syncDocument(doc);
       }
 
       if (state.selectedPartId !== lastSelected) {
@@ -310,8 +286,11 @@ export function StudioViewport3D() {
       )}
 
       <CameraPills />
+      <SliceOverlay />
       <TransformQuickBar paneRef={rootRef} />
       <SculptQuickBar paneRef={rootRef} />
+      <SliceQuickBar paneRef={rootRef} />
+      <PipeQuickBar paneRef={rootRef} />
       <div className={`${styles.viewCaption} tabular-nums`}>
         3D Studio · {cameraProjection === 'orthographic' ? 'Orthographic' : 'Perspective'}
       </div>

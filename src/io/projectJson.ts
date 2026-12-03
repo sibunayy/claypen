@@ -9,6 +9,7 @@ import type { ClayDocument, DocumentPart, FinishId, PartGroup, PrintSettings } f
 import { migrateDocument } from '../core/document/migrate';
 import { DOCUMENT_VERSION } from '../core/document/types';
 import type { StlBounds } from '../core/io/stlParser';
+import { isMeshAssetShape } from '../core/sdf/importedMesh';
 import type { PaintFieldData } from '../core/sdf/paintField';
 import { EMPTY_PAINT_FIELD } from '../core/sdf/paintField';
 import type { GrooveStroke, SculptFieldData } from '../core/sdf/sculptTypes';
@@ -32,6 +33,8 @@ export interface ProjectAssetJson {
   readonly name: string;
   readonly positionsB64: string;
   readonly indicesB64: string;
+  /** Per-vertex sRGB colours (3 floats per vertex). Present on painted sculpted meshes only. */
+  readonly colorsB64?: string;
   readonly bounds: StlBounds;
   readonly triangleCount: number;
 }
@@ -69,7 +72,7 @@ const NOT_A_PROJECT = "That file isn't a ClayPen project";
 function referencedAssetIds(doc: ClayDocument): Set<string> {
   const ids = new Set<string>();
   for (const part of doc.parts) {
-    if (part.shape === 'importedMesh' && part.params.assetId !== undefined) ids.add(part.params.assetId);
+    if (isMeshAssetShape(part.shape) && part.params.assetId !== undefined) ids.add(part.params.assetId);
   }
   return ids;
 }
@@ -111,6 +114,7 @@ export function serializeProjectJson(
       name: asset.name,
       positionsB64: float32ToBase64(asset.positions),
       indicesB64: uint32ToBase64(asset.indices),
+      ...(asset.colors ? { colorsB64: float32ToBase64(asset.colors) } : {}),
       bounds: asset.bounds,
       triangleCount: asset.triangleCount,
     };
@@ -163,7 +167,7 @@ function isGroup(value: unknown): value is PartGroup {
   return isRecord(value) && typeof value.id === 'string' && isRecord(value.transform);
 }
 
-const FINISHES: readonly FinishId[] = ['matte', 'glossy', 'pastel', 'ceramic'];
+const FINISHES: readonly FinishId[] = ['matte', 'glossy', 'pastel', 'ceramic', 'sculptClay'];
 
 function parseSculptField(raw: unknown): SculptFieldData {
   if (!isRecord(raw) || !Array.isArray(raw.bricks)) return EMPTY_SCULPT_FIELD;
@@ -219,11 +223,22 @@ function parseAsset(id: string, raw: unknown): StoredMeshAsset {
   const bounds = isRecord(raw.bounds) && isVec3(raw.bounds.min) && isVec3(raw.bounds.max)
     ? { min: raw.bounds.min, max: raw.bounds.max }
     : boundsOfPositions(positions);
+  let colors: Float32Array | undefined;
+  if (typeof raw.colorsB64 === 'string') {
+    try {
+      const decoded = base64ToFloat32(raw.colorsB64);
+      // A colour array that does not match the vertex count is ignored (never fatal).
+      if (decoded.length === positions.length) colors = decoded;
+    } catch {
+      colors = undefined;
+    }
+  }
   return {
     assetId: id,
     name: typeof raw.name === 'string' && raw.name.length > 0 ? raw.name : 'Imported Model',
     positions,
     indices,
+    ...(colors ? { colors } : {}),
     bounds,
     triangleCount: indices.length / 3,
   };

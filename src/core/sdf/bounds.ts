@@ -3,6 +3,7 @@
 
 import { rotationMatrixOf, type Vec3 } from '../geometry/transforms';
 import { importedMeshLocalBox } from './importedMesh';
+import { pipeAsLimbParams } from './pipe';
 import { limbPointRadii, limbRadii } from './limb';
 import { resolveEyeGeometry } from './eyes';
 import type { AABB } from './aabb';
@@ -100,6 +101,13 @@ export function computeLocalBox(part: ScenePart): LocalBox {
       const rMax = Math.max(...limbPointRadii(spine, r0, r1), r0, r1);
       return expandBox(boxOfPoints(spine), rMax);
     }
+    case 'pipe': {
+      const limb = pipeAsLimbParams(p);
+      const spine = limb.spine ?? [];
+      const { r0, r1 } = limbRadii(limb);
+      const rMax = Math.max(...limbPointRadii(spine, r0, r1), r0, r1);
+      return expandBox(boxOfPoints(spine), rMax);
+    }
     case 'eyes': {
       const g = resolveEyeGeometry(p);
       const hx = g.spacing * 0.5 + g.radius;
@@ -111,7 +119,8 @@ export function computeLocalBox(part: ScenePart): LocalBox {
     case 'smile': {
       return expandBox(boxOfPoints(sampleSmileArc(p)), smileRadius(p));
     }
-    case 'importedMesh': {
+    case 'importedMesh':
+    case 'sculptedMesh': {
       const box = importedMeshLocalBox(p);
       return { min: box.min, max: box.max };
     }

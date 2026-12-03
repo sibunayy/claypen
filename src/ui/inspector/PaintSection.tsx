@@ -37,7 +37,7 @@ export function PaintSection() {
         </span>
         <span className={styles.sectionValue}>{matched ? matched.label : paintColour}</span>
       </div>
-      <p className={styles.hint}>Colour stays on the clay when you change its shape.</p>
+      <p className={styles.hint}>Drag to paint soft colour straight onto the clay. Press harder with the Pencil for deeper colour.</p>
 
       <div className={styles.sliderStack}>
         <ClaySlider

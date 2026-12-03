@@ -102,6 +102,8 @@ export class SketchController {
       tool: () => useUIStore.getState().activeTool2d,
       fingersNavigate: () => useUIStore.getState().pencilDrawsFingersNavigate && this.penEverSeen,
       panBy: (dx, dy) => {
+        // Reshape keeps the canvas still so a point is never dragged out from under the finger.
+        if (useUIStore.getState().activeTool2d === 'reshape') return;
         this.camera = panByScreen(this.camera, dx, dy);
         this.userMoved = true;
         this.requestDraw();
@@ -420,7 +422,9 @@ export class SketchController {
     if (!a || !b || !this.gestureCentre) return;
     const centre: Vec2 = [(a.x + b.x) / 2, (a.y + b.y) / 2];
     const dist = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
-    this.camera = pinchPan(this.camera, this.gestureCentre, centre, dist / this.gestureDist);
+    // In Reshape the pinch still zooms, but the centre is pinned so the canvas never pans.
+    const from: Vec2 = useUIStore.getState().activeTool2d === 'reshape' ? centre : this.gestureCentre;
+    this.camera = pinchPan(this.camera, from, centre, dist / this.gestureDist);
     this.gestureCentre = centre;
     this.gestureDist = dist;
     this.userMoved = true;
@@ -452,8 +456,10 @@ export class SketchController {
     const y = e.clientY - this.rect.top;
     if (e.ctrlKey || e.metaKey) {
       this.camera = zoomAbout(this.camera, x, y, Math.exp(-e.deltaY * 0.01));
-    } else {
+    } else if (useUIStore.getState().activeTool2d !== 'reshape') {
       this.camera = panByScreen(this.camera, -e.deltaX, -e.deltaY);
+    } else {
+      return;
     }
     this.userMoved = true;
     this.requestDraw();

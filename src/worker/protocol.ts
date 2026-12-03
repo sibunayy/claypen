@@ -87,6 +87,8 @@ export interface RegisterAssetRequest {
   /** Centred vertex positions in mm. */
   readonly positions: Float32Array;
   readonly indices: Uint32Array;
+  /** Optional per-vertex sRGB colours (RGB 0..1, 3 floats per vertex): painted sculpted meshes. */
+  readonly colors?: Float32Array;
 }
 
 export interface ParseStlRequest {
@@ -134,6 +136,21 @@ export interface ExportModelRequest {
   readonly upAxis?: 'y' | 'z';
   /** Optional preview PNG packed into the USDZ (Quick Look thumbnail). */
   readonly previewPng?: ArrayBuffer;
+}
+
+/**
+ * Fuses `parts` (world-space scene parts, Cut Outs included) into ONE watertight mesh. The worker
+ * temporarily applies `blendRadiusMm` as the melt radius of every additive part so touching pieces
+ * flow together (Smooth Join); `voxelSizeMm` is the Detail and may be raised to fit the memory budget.
+ */
+export interface VoxelRemeshRequest {
+  readonly type: 'voxelRemesh';
+  readonly jobId: number;
+  /** Unused by request/response jobs (they settle by jobId); keeps the request envelope uniform. */
+  readonly generation?: number;
+  readonly parts: readonly ScenePart[];
+  readonly voxelSizeMm: number;
+  readonly blendRadiusMm: number;
 }
 
 export interface CancelJobRequest {
@@ -184,11 +201,27 @@ export interface ExportReadyResponse {
   readonly voxelSizeMm: number;
 }
 
+export interface VoxelRemeshedResponse {
+  readonly type: 'voxelRemeshed';
+  readonly jobId: number;
+  /** The fused mesh in WORLD space (transferred, zero-copy). Empty arrays = nothing to remesh. */
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly colors: Float32Array;
+  readonly indices: Uint32Array;
+  readonly bounds: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] };
+  readonly triangleCount: number;
+  /** Detail asked for, and the voxel size actually used (larger when the memory budget kicked in). */
+  readonly requestedVoxelSizeMm: number;
+  readonly voxelSizeMm: number;
+}
+
 export type JobResponse =
   | AssetRegisteredResponse
   | StlParsedResponse
   | PrintReportResponse
-  | ExportReadyResponse;
+  | ExportReadyResponse
+  | VoxelRemeshedResponse;
 
 export type WorkerRequest =
   | WarmupRequest
@@ -197,5 +230,6 @@ export type WorkerRequest =
   | ParseStlRequest
   | PrintCheckRequest
   | ExportModelRequest
+  | VoxelRemeshRequest
   | CancelJobRequest;
 export type WorkerResponse = ReadyResponse | ChunksResponse | ErrorResponse | JobResponse;

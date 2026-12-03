@@ -17,7 +17,11 @@ export type ShapeKind =
   | 'limb'
   | 'eyes'
   | 'smile'
-  | 'importedMesh';
+  | 'importedMesh'
+  /** A mesh the user sculpted directly; geometry lives in the asset store by `assetId`. */
+  | 'sculptedMesh'
+  /** A swept round tube through `pipePoints` (Catmull-Rom smoothed). */
+  | 'pipe';
 
 /** The 9 parametric 2D shape kinds (convertible to an editable reehand contour). */
 export type ParametricShapeKind =
@@ -105,12 +109,22 @@ export interface ShapeParams {
   /** ibbon = raised clay (add), crease = carved groove (subtract). */
   smileMode?: SmileMode;
 
-  // --- 'importedMesh' ---
-  /** Content-hash id of the imported STL in the immutable asset registry. */
+  // --- 'importedMesh' / 'sculptedMesh' ---
+  /** Content-hash id of the imported / sculpted mesh in the immutable asset registry. */
   assetId?: string;
-  /** Local (centred, unscaled) AABB of the imported mesh in mm; lets bounds/projection work without the mesh. */
+  /** Local (centred, unscaled) AABB of the mesh in mm; lets bounds/projection work without the mesh. */
   meshMin?: readonly [number, number, number];
   meshMax?: readonly [number, number, number];
+
+  // --- 'pipe' ---
+  /** Spine control points in mm, local XYZ. */
+  pipePoints?: readonly (readonly [number, number, number])[];
+  /** Tube RADIUS at the first point, mm. */
+  pipeRadius?: number;
+  /** Tube RADIUS at the last point, mm (defaults to `pipeRadius`). */
+  pipeEndRadius?: number;
+  /** Join the last point back to the first (a loop / ring). */
+  pipeClosed?: boolean;
 }
 
 export interface ScenePart {
@@ -137,10 +151,9 @@ export interface ScenePart {
 }
 
 /**
- * Default authored clay parcel for Milestone 2 (~68 mm across, X-symmetric,
- * sitting on Y = 0 with a soft pressed base, tighter 2.2 mm lobe join crease,
- * and subtle finger-press depressions on the front/top face).
- * Milestone 3 replaces this with the live document.
+ * Default authored clay parcel (~68 mm across, X-symmetric, sitting on Y = 0): a plump pillowed
+ * body, two round side lobes and two finger-press cut-outs. Every part is a separate piece of
+ * clay (meltRadius: 0); Voxel Remesh fuses pieces on demand instead of live continuous melt.
  */
 export const DEFAULT_SCENE: readonly ScenePart[] = [
   {
@@ -149,7 +162,7 @@ export const DEFAULT_SCENE: readonly ScenePart[] = [
     params: {
       radius: 23,
       height: 10.5,
-      roundness: 7,
+      roundness: 10,
       halfThickness: 15,
     },
     transform: {
@@ -157,7 +170,7 @@ export const DEFAULT_SCENE: readonly ScenePart[] = [
       rotation: [0.05, 0, 0],
       scale: [1.14, 0.88, 1.04],
     },
-    meltRadius: 5.5,
+    meltRadius: 0,
     // #C86738 clay mid in sRGB-normalized [0..1]
     colour: [0.784, 0.404, 0.22],
     operation: 'add',
@@ -169,15 +182,15 @@ export const DEFAULT_SCENE: readonly ScenePart[] = [
     params: {
       radius: 8.5,
       height: 9.5,
-      roundness: 3.5,
-      halfThickness: 7.5,
+      roundness: 5,
+      halfThickness: 12,
     },
     transform: {
       position: [23.5, 9.5, 3],
       rotation: [0, 0.22, -0.26],
       scale: [1.0, 0.92, 0.94],
     },
-    meltRadius: 2.2,
+    meltRadius: 0,
     colour: [0.784, 0.404, 0.22],
     operation: 'add',
     mirrorX: true,
@@ -189,14 +202,14 @@ export const DEFAULT_SCENE: readonly ScenePart[] = [
     params: {
       radius: 4.5,
       roundness: 3.5,
-      halfThickness: 3.0,
+      halfThickness: 8,
     },
     transform: {
       position: [8.5, 17.5, 13.5],
       rotation: [0.25, 0.15, 0],
       scale: [1.2, 0.9, 0.7],
     },
-    meltRadius: 2.6,
+    meltRadius: 0,
     colour: [0.784, 0.404, 0.22],
     operation: 'subtract',
     mirrorX: true,
@@ -207,14 +220,14 @@ export const DEFAULT_SCENE: readonly ScenePart[] = [
     params: {
       radius: 4.0,
       roundness: 3.0,
-      halfThickness: 2.8,
+      halfThickness: 7,
     },
     transform: {
       position: [13.5, 11.5, 14.8],
       rotation: [0.08, -0.18, 0],
       scale: [1.1, 0.85, 0.65],
     },
-    meltRadius: 2.4,
+    meltRadius: 0,
     colour: [0.784, 0.404, 0.22],
     operation: 'subtract',
     mirrorX: true,

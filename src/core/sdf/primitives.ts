@@ -1,6 +1,7 @@
 import { sdEyes3D } from './eyes';
 import { sdImportedMesh3D } from './importedMesh';
 import { sdLimb3D } from './limb';
+import { sdPipeShape } from './pipe';
 import { sdPolygon2D } from './polygon';
 import { sdSmile3D } from './smile';
 import type { ShapeKind, ShapeParams } from './types';
@@ -213,8 +214,11 @@ export function evaluateShape2D(
       return sdEyes3D(px, py, 0, params);
     case 'smile':
       return sdSmile3D(px, py, 0, params);
-    // Imported meshes resolve their BVH in evaluate.ts; the 2D field is the bounding-box section.
+    case 'pipe':
+      return sdPipeShape(px, py, 0, params);
+    // Imported / sculpted meshes resolve their BVH in evaluate.ts; the 2D field is the bounding-box section.
     case 'importedMesh':
+    case 'sculptedMesh':
       return sdImportedMesh3D(undefined, params, px, py, 0);
   }
 }
@@ -320,7 +324,10 @@ export function extrudeShape3D(
       return sdEyes3D(px, py, pz, params);
     case 'smile':
       return sdSmile3D(px, py, pz, params);
+    case 'pipe':
+      return sdPipeShape(px, py, pz, params);
     case 'importedMesh':
+    case 'sculptedMesh':
       return sdImportedMesh3D(undefined, params, px, py, pz);
     default:
       break;

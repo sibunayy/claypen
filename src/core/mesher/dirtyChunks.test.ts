@@ -88,7 +88,9 @@ describe('dirtyChunkRange', () => {
 
 describe('incremental dirty-chunk meshing', () => {
   const doc = createStarterDocument();
-  const parts = documentToSceneParts(doc);
+  // The starter parts are separate pieces (meltRadius 0); this suite exercises the SDF mesher on a
+  // fused (melted) parcel, which is what Voxel Remesh produces.
+  const parts = documentToSceneParts(doc).map((p, i) => ({ ...p, meltRadius: ([5.5, 2.2, 2.6, 2.4] as const)[i] ?? 2.4 }));
 
   // Find the body's top surface above (x, z) = (8, 8), then pull a small bump up out of it,
   // away from every other chunk.

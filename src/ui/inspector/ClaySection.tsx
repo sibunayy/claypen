@@ -6,7 +6,6 @@ import {
   backThicknessPatch,
   depthOffsetPatch,
   frontThicknessPatch,
-  meltPatch,
   paramsPatch,
   taperPatch,
   thicknessPatch,
@@ -15,11 +14,14 @@ import {
 import styles from './Inspector.module.css';
 import { useEdit } from './useEdit';
 
-const ROUND_KINDS = new Set(['limb', 'eyes', 'smile']);
+const ROUND_KINDS = new Set(['limb', 'pipe', 'eyes', 'smile', 'sculptedMesh']);
 
 const pct = (v: number): string => `${Math.round(v * 100)}%`;
 
-/** Core clay sliders: Melt, Roundness, Thickness (front/back/taper/depth in Side view). */
+/**
+ * Core clay sliders: Roundness, Thickness (front/back/taper/depth in Side view). There is no live
+ * Melt slider: parts stay separate pieces until the explicit Voxel Remesh tool fuses them.
+ */
 export function ClaySection({
   part,
   view,
@@ -41,17 +43,6 @@ export function ClaySection({
         <span className={styles.sectionValue}>{view === 'side' ? 'Side profile' : 'Front view'}</span>
       </div>
       <div className={styles.sliderStack}>
-        <ClaySlider
-          label="Melt"
-          value={part.meltRadius}
-          min={0}
-          max={12}
-          step={0.1}
-          unit="mm"
-          disabled={disabled}
-          onLiveChange={(v) => edit.live(meltPatch(v))}
-          onCommit={() => edit.commit(`Melt ${name}`)}
-        />
         {extruded && (
           <ClaySlider
             label="Roundness"

@@ -6,7 +6,7 @@ import {
   toLocalPoint,
   type LocalPoint,
 } from './ops';
-import { sdImportedMesh3D } from './importedMesh';
+import { isMeshAssetShape, sdImportedMesh3D } from './importedMesh';
 import { resolvePartColour } from './partColour';
 import { isPaintFieldEmpty, samplePaintFieldInto, type PaintFieldData } from './paintField';
 import { extrudeShape3D } from './primitives';
@@ -38,7 +38,7 @@ function evaluatePartDistance(part: ScenePart, wx: number, wy: number, wz: numbe
   const px = part.mirrorX ? foldSymmetryX(wx) : wx;
   toLocalPoint(px, wy, wz, part.transform, _localPoint);
   const raw =
-    part.shape === 'importedMesh'
+    isMeshAssetShape(part.shape)
       ? sdImportedMesh3D(part.bvh, part.params, _localPoint.x, _localPoint.y, _localPoint.z)
       : extrudeShape3D(part.shape, _localPoint.x, _localPoint.y, _localPoint.z, part.params);
   let d = raw * _localPoint.minScale;

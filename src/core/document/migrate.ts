@@ -37,7 +37,7 @@ export class DocumentMigrationError extends Error {
   }
 }
 
-const FINISHES: readonly FinishId[] = ['matte', 'glossy', 'pastel', 'ceramic'];
+const FINISHES: readonly FinishId[] = ['matte', 'glossy', 'pastel', 'ceramic', 'sculptClay'];
 const SHAPE_KINDS: ReadonlySet<string> = new Set<ShapeKind>(Object.keys(SHAPE_LABELS) as ShapeKind[]);
 
 type Vec3Tuple = [number, number, number];

@@ -87,6 +87,16 @@ function assertWatertightAndValid(chunks: ReturnType<typeof buildSceneChunks>['c
   }
 }
 
+/**
+ * DEFAULT_SCENE parts are separate pieces (meltRadius 0). The mesher suite exercises the fused
+ * (melted) parcel, which is what Voxel Remesh and exports mesh.
+ */
+const PARCEL_MELT_MM = [5.5, 2.2, 2.6, 2.4] as const;
+const MELTED_PARCEL: readonly ScenePart[] = DEFAULT_SCENE.map((p, i) => ({
+  ...p,
+  meltRadius: PARCEL_MELT_MM[i] ?? 2.4,
+}));
+
 describe('Surface Nets chunked mesher', () => {
   it('produces a watertight mesh with unit normals on a multi-chunk sphere', () => {
     const sphere: ScenePart[] = [
@@ -263,7 +273,7 @@ describe('Surface Nets chunked mesher', () => {
   });
 
   it('produces a watertight mesh with sane vertex count on DEFAULT_SCENE', () => {
-    const res = buildSceneChunks(DEFAULT_SCENE, DRAFT_VOXEL_SIZE);
+    const res = buildSceneChunks(MELTED_PARCEL, DRAFT_VOXEL_SIZE);
     expect(res.chunks.length).toBeGreaterThan(0);
     assertWatertightAndValid(res.chunks);
 
@@ -418,7 +428,7 @@ describe('Surface Nets chunked mesher', () => {
   });
 
   it('keeps grounded DEFAULT_SCENE base at y >= -1e-4 with no degenerate triangles', () => {
-    const res = buildSceneChunks(DEFAULT_SCENE, 0.7);
+    const res = buildSceneChunks(MELTED_PARCEL, 0.7);
     assertWatertightAndValid(res.chunks);
 
     for (const c of res.chunks) {

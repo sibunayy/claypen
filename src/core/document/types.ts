@@ -4,7 +4,7 @@ import type { PaintFieldData } from '../sdf/paintField';
 import type { SculptFieldData } from '../sdf/sculptTypes';
 import type { PartTransform, ScenePart, ShapeKind, ShapeParams } from '../sdf/types';
 
-export type FinishId = 'matte' | 'glossy' | 'pastel' | 'ceramic';
+export type FinishId = 'matte' | 'glossy' | 'pastel' | 'ceramic' | 'sculptClay';
 
 /**
  * An editable part: a `ScenePart` (what the SDF/worker consumes) plus editor metadata.

@@ -12,7 +12,10 @@
   -webkit-backdrop-filter: var(--backdrop-blur);
   border: 1px solid var(--hairline-raised);
   box-shadow: var(--glass-inset), var(--shadow-chrome);
+  /* Never scrolls sideways: nothing is positioned outside the rail, and x is hard-clipped. */
+  overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: none;
 }
 
@@ -29,10 +32,12 @@
 .toolButton {
   position: relative;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  width: 48px;
-  height: 48px;
+  gap: 3px;
+  width: 58px;
+  height: 56px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
@@ -64,33 +69,22 @@
   color: var(--accent);
 }
 
-.tooltip {
-  position: absolute;
-  left: calc(100% + var(--space-12));
-  top: 50%;
-  transform: translateY(-50%) translateX(-4px);
-  padding: 5px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-glass-strong);
-  backdrop-filter: var(--backdrop-blur);
-  -webkit-backdrop-filter: var(--backdrop-blur);
-  border: 1px solid var(--hairline-raised);
-  color: var(--text-primary);
-  font-size: var(--text-xs);
-  font-weight: 500;
+/* Crisp 10 px name printed inside the button: iPad users never depend on a hover tooltip. */
+.toolLabel {
+  display: block;
+  max-width: 100%;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.01em;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
   pointer-events: none;
-  opacity: 0;
-  transition:
-    opacity var(--duration-fast) var(--ease-spring),
-    transform var(--duration-fast) var(--ease-spring);
 }
 
-@media (hover: hover) {
-  .toolButton:hover .tooltip {
-    opacity: 1;
-    transform: translateY(-50%) translateX(0);
-  }
+.toolButton svg {
+  flex-shrink: 0;
 }
 
 /* Not available yet (Transform arrives in Milestone 5): visible, unreachable, honest. */
@@ -117,8 +111,9 @@
 }
 
 .contextBtn {
+  width: 100%;
   min-width: 48px;
-  height: 44px;
+  min-height: 44px;
   padding: 0;
   border: none;
   border-radius: var(--radius-pill);

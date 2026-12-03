@@ -38,7 +38,7 @@ describe('migrateDocument', () => {
     expect(out.finish).toBe(doc.finish);
     expect(out.parts.map((p) => p.id)).toEqual(doc.parts.map((p) => p.id));
     expect(out.parts[0]?.transform.position).toEqual(doc.parts[0]?.transform.position);
-    expect(out.parts[0]?.params).toMatchObject({ radius: 23, roundness: 7 });
+    expect(out.parts[0]?.params).toMatchObject({ radius: 23, roundness: 10 });
   });
 
   it('fills every missing optional field of a bare legacy document', () => {

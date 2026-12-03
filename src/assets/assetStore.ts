@@ -10,6 +10,7 @@
 
 import type { ClayDocument } from '../core/document/types';
 import type { StlBounds } from '../core/io/stlParser';
+import { isMeshAssetShape } from '../core/sdf/importedMesh';
 import type { ScenePart } from '../core/sdf/types';
 import { DB_NAME, STORE_ASSETS, openClayPenDb, resetDbForTests } from '../storage/db';
 
@@ -21,6 +22,8 @@ export interface StoredMeshAsset {
   /** Centred vertex positions in mm (3 floats per vertex). */
   readonly positions: Float32Array;
   readonly indices: Uint32Array;
+  /** Optional per-vertex sRGB colours (3 floats per vertex), e.g. painted sculpted meshes. */
+  readonly colors?: Float32Array;
   /** Bounds of `positions` (centred on the origin). */
   readonly bounds: StlBounds;
   readonly triangleCount: number;
@@ -35,14 +38,24 @@ export interface PutAssetResult {
 /** The slice of `GeometryScheduler` the store needs (kept narrow so tests can mock it). */
 export interface AssetWorkerLike {
   hasAsset(assetId: string): boolean;
-  registerAsset(assetId: string, positions: Float32Array, indices: Uint32Array): Promise<unknown>;
+  registerAsset(
+    assetId: string,
+    positions: Float32Array,
+    indices: Uint32Array,
+    options?: { colors?: Float32Array },
+  ): Promise<unknown>;
 }
 
 // The connection (and its schema upgrade) is shared with the project store: see `storage/db.ts`.
 export const ASSET_DB_NAME = DB_NAME;
 export const ASSET_STORE_NAME = STORE_ASSETS;
 
+/** Asset ids of meshes created by sculpting (`sculpt-<part>-<time>-<n>`). */
+export const SCULPT_ASSET_PREFIX = 'sculpt-';
+
 const memory = new Map<string, StoredMeshAsset>();
+/** Assets already written (or queued to be written) to IndexedDB. */
+const persisted = new Set<string>();
 const listeners = new Set<() => void>();
 let initPromise: Promise<void> | null = null;
 
@@ -124,6 +137,7 @@ async function hydrate(): Promise<void> {
   for (const item of stored) {
     if (isStoredAsset(item) && !memory.has(item.assetId)) {
       memory.set(item.assetId, item);
+      persisted.add(item.assetId);
       added = true;
     }
   }
@@ -155,13 +169,44 @@ export function initAssetStore(): Promise<void> {
  * Stores `asset` unless the same content hash is already held (then it is a no-op that returns
  * the existing asset). Persistence to IndexedDB is fire-and-forget.
  */
-export function putAsset(asset: StoredMeshAsset): PutAssetResult {
+export function putAsset(asset: StoredMeshAsset, options: { readonly persist?: boolean } = {}): PutAssetResult {
   const existing = memory.get(asset.assetId);
   if (existing) return { asset: existing, deduplicated: true };
   memory.set(asset.assetId, asset);
-  void persist(asset);
+  if (options.persist !== false) {
+    persisted.add(asset.assetId);
+    void persist(asset);
+  }
   notify();
   return { asset, deduplicated: false };
+}
+
+/**
+ * Writes the listed assets to IndexedDB if they have not been yet. Sculpt strokes keep their
+ * intermediate mesh versions in memory only (undo history); the versions a saved toy actually
+ * references are persisted here when the toy is saved.
+ */
+export function persistAssets(assetIds: readonly string[]): void {
+  for (const id of assetIds) {
+    const asset = memory.get(id);
+    if (!asset || persisted.has(id)) continue;
+    persisted.add(id);
+    void persist(asset);
+  }
+}
+
+/**
+ * Frees in-memory sculpt versions that no undo / redo state references any more. Persisted assets
+ * are never dropped: a saved toy (or another one) may still need them.
+ */
+export function dropUnreferencedSculptAssets(referenced: ReadonlySet<string>): number {
+  let dropped = 0;
+  for (const id of [...memory.keys()]) {
+    if (!id.startsWith(SCULPT_ASSET_PREFIX) || persisted.has(id) || referenced.has(id)) continue;
+    memory.delete(id);
+    dropped++;
+  }
+  return dropped;
 }
 
 export function getAsset(assetId: string): StoredMeshAsset | undefined {
@@ -187,6 +232,7 @@ export function getMeshGeometryRegistry(): ReadonlyMap<string, StoredMeshAsset> 
 /** Drops every in-memory asset and listener state (Vitest only). IndexedDB is left alone. */
 export function clearMemoryForTests(): void {
   memory.clear();
+  persisted.clear();
   listeners.clear();
   initPromise = null;
   resetDbForTests();
@@ -196,7 +242,7 @@ function importedAssetIds(source: ClayDocument | readonly ScenePart[]): string[]
   const parts: readonly ScenePart[] = 'parts' in source ? source.parts : source;
   const ids = new Set<string>();
   for (const part of parts) {
-    if (part.shape === 'importedMesh' && part.params.assetId !== undefined) {
+    if (isMeshAssetShape(part.shape) && part.params.assetId !== undefined) {
       ids.add(part.params.assetId);
     }
   }
@@ -207,7 +253,11 @@ function importedAssetIds(source: ClayDocument | readonly ScenePart[]): string[]
 export function registerAssetInWorker(scheduler: AssetWorkerLike, assetId: string): Promise<void> {
   const asset = memory.get(assetId);
   if (!asset || scheduler.hasAsset(assetId)) return Promise.resolve();
-  return scheduler.registerAsset(asset.assetId, asset.positions, asset.indices).then(() => undefined);
+  // Painted vertex colours travel with the mesh so Voxel Remesh, Print Check and every export keep them.
+  const options = asset.colors ? { colors: asset.colors } : undefined;
+  return scheduler
+    .registerAsset(asset.assetId, asset.positions, asset.indices, options)
+    .then(() => undefined);
 }
 
 /**

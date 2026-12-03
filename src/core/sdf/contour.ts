@@ -9,6 +9,9 @@ import type { Vec2 } from '../geometry/transforms';
 import { evaluateShape2D } from './primitives';
 import type { ShapeKind, ShapeParams } from './types';
 
+/** Marching-squares cells across a shape (accuracy vs cold-build speed: ~4 ms for a star). */
+const TRACE_CELLS = 170;
+
 const contourCache = new WeakMap<ShapeParams, Map<ShapeKind, Vec2[]>>();
 
 /** Level of the 2D field that forms the 3D silhouette (matches `extrudeShape3D`). */
@@ -27,7 +30,16 @@ export function silhouetteLevel(shape: ShapeKind, params: ShapeParams): number {
  * Results are cached per immutable `params` object.
  */
 export function sampleShapeContour(shape: ShapeKind, params: ShapeParams): Vec2[] {
-  if (shape === 'limb' || shape === 'eyes' || shape === 'smile' || shape === 'importedMesh') return [];
+  if (
+    shape === 'limb' ||
+    shape === 'pipe' ||
+    shape === 'eyes' ||
+    shape === 'smile' ||
+    shape === 'importedMesh' ||
+    shape === 'sculptedMesh'
+  ) {
+    return [];
+  }
   let perShape = contourCache.get(params);
   const cached = perShape?.get(shape);
   if (cached) return cached;
@@ -51,7 +63,7 @@ function traceParametric(shape: ShapeKind, params: ShapeParams): Vec2[] {
   const level = silhouetteLevel(shape, params);
   const h = params.height ?? params.radius;
   const extent = (params.radius + h) * 1.25 + params.roundness + 3;
-  const cell = Math.max(0.3, (2 * extent) / 280);
+  const cell = Math.max(0.3, (2 * extent) / TRACE_CELLS);
   const loops = traceIsoContours(
     (x, y) => evaluateShape2D(shape, x, y, params),
     -extent,

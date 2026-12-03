@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { SliceMode } from '../core/mesh/sliceMesh';
 import {
   DEFAULT_SPLIT_RATIO,
   resolveLayoutMode,
@@ -48,8 +49,16 @@ export type Tool3DId =
   | 'transform'
   | 'move'
   | 'rotate'
-  | 'scale';
-export type ClayFinishId = 'matte' | 'glossy' | 'pastel' | 'ceramic';
+  | 'scale'
+  /** Drag a line across the clay to cut it (Trim / Split). */
+  | 'slice'
+  /** Draw a smooth 3D tube that hugs the clay. */
+  | 'pipe'
+  /** Fuse parts + Cut Outs into one watertight piece (Voxel Remesh). */
+  | 'remesh';
+export type { SliceMode };
+export type RemeshScope = 'selected' | 'all';
+export type ClayFinishId = 'matte' | 'glossy' | 'pastel' | 'ceramic' | 'sculptClay';
 export type GrooveProfileId = 'v' | 'u';
 export type GizmoMode = 'move' | 'rotate' | 'scale' | 'scaleNonUniform';
 export type CameraProjection = 'perspective' | 'orthographic';
@@ -90,6 +99,9 @@ export const BRUSH_STRENGTH_RANGE = { min: 0.1, max: 1.0 } as const;
 export const BRUSH_SOFTNESS_RANGE = { min: 0, max: 1.0 } as const;
 export const GROOVE_WIDTH_RANGE = { min: 1.5, max: 12 } as const;
 export const GROOVE_DEPTH_RANGE = { min: 0.8, max: 8 } as const;
+export const PIPE_RADIUS_RANGE = { min: 1.5, max: 18 } as const;
+export const REMESH_DETAIL_MM_RANGE = { min: 0.6, max: 1.8 } as const;
+export const REMESH_BLEND_MM_RANGE = { min: 0, max: 6 } as const;
 
 function clampRange(value: number, range: { readonly min: number; readonly max: number }): number {
   if (!Number.isFinite(value)) return range.min;
@@ -128,6 +140,20 @@ export interface UIState {
   grooveDepth: number;
   grooveProfile: GrooveProfileId;
   sculptMirrorX: boolean;
+  /** Slice tool: `trim` removes the shaded side, `split` keeps both as separate pieces. */
+  sliceMode: SliceMode;
+  /** Slice tool: swap which side of the cut line is removed. */
+  sliceFlip: boolean;
+  /** Pipe tool: tube radius at the start of the stroke, mm (1.5..18). */
+  pipeRadius: number;
+  /** Pipe tool: tube radius at the end of the stroke (End Taper), mm (1.5..18). */
+  pipeEndRadius: number;
+  /** Voxel Remesh: which parts to fuse. */
+  remeshScope: RemeshScope;
+  /** Voxel Remesh Detail (voxel size) in mm: 0.6 Fine .. 1.8 Coarse. */
+  remeshDetailMm: number;
+  /** Voxel Remesh Smooth Join (blend radius) in mm: 0 Crisp .. 6 Blended. */
+  remeshBlendMm: number;
   /** Paint brush colour as `#RRGGBB`. */
   paintColour: string;
   clayFinish: ClayFinishId;
@@ -174,6 +200,11 @@ export interface UIState {
   setProjectTitle: (title: string) => void;
   setActiveTool2d: (tool: Tool2DId) => void;
   setActiveTool3D: (tool: Tool3DId) => void;
+  /**
+   * Makes `tool` the live 3D tool AND makes sure a 3D context is showing (flips the Split rail to 3D,
+   * or the single-pane / compact focus), so its Inspector section and quick bar are visible.
+   */
+  openTool3D: (tool: Tool3DId) => void;
   /** Pencil double-tap / thumb pill: current brush <-> Smooth (no-op for non-brush tools). */
   toggleSecondaryTool3D: () => void;
   setBrushRadius: (radius: number) => void;
@@ -185,6 +216,14 @@ export interface UIState {
   setGrooveDepth: (depth: number) => void;
   setGrooveProfile: (profile: GrooveProfileId) => void;
   setSculptMirrorX: (mirror: boolean) => void;
+  setSliceMode: (mode: SliceMode) => void;
+  setSliceFlip: (flip: boolean) => void;
+  toggleSliceFlip: () => void;
+  setPipeRadius: (radius: number) => void;
+  setPipeEndRadius: (radius: number) => void;
+  setRemeshScope: (scope: RemeshScope) => void;
+  setRemeshDetailMm: (mm: number) => void;
+  setRemeshBlendMm: (mm: number) => void;
   setPaintColour: (hex: string) => void;
   setClayFinish: (finish: ClayFinishId) => void;
   setPickedPartId: (id: string | null) => void;
@@ -246,6 +285,13 @@ export const useUIStore = create<UIState>((set, get) => ({
   grooveDepth: 2.5,
   grooveProfile: 'v',
   sculptMirrorX: true,
+  sliceMode: 'trim',
+  sliceFlip: false,
+  pipeRadius: 5,
+  pipeEndRadius: 5,
+  remeshScope: 'all',
+  remeshDetailMm: 1.0,
+  remeshBlendMm: 2.5,
   paintColour: '#3D6B82',
   clayFinish: 'matte',
   pickedPartId: null,
@@ -318,6 +364,16 @@ export const useUIStore = create<UIState>((set, get) => ({
   setActiveTool3D: (tool) =>
     set((s) => (s.activeTool3D === tool ? s : { activeTool3D: tool, previousTool3D: s.activeTool3D })),
 
+  openTool3D: (tool) =>
+    set((s) => {
+      const tools =
+        s.activeTool3D === tool ? {} : { activeTool3D: tool, previousTool3D: s.activeTool3D };
+      if (s.compact) return { ...tools, compactFocus: '3d' as const };
+      if (s.viewMode === '2d') return { ...tools, viewMode: 'split' as const, railContext: '3d' as const };
+      if (s.viewMode === 'split') return { ...tools, railContext: '3d' as const };
+      return tools;
+    }),
+
   toggleSecondaryTool3D: () =>
     set((s) => {
       if (!isBrushTool3D(s.activeTool3D)) return s;
@@ -337,6 +393,14 @@ export const useUIStore = create<UIState>((set, get) => ({
   setGrooveDepth: (depth) => set({ grooveDepth: clampRange(depth, GROOVE_DEPTH_RANGE) }),
   setGrooveProfile: (profile) => set({ grooveProfile: profile }),
   setSculptMirrorX: (mirror) => set({ sculptMirrorX: mirror }),
+  setSliceMode: (mode) => set({ sliceMode: mode }),
+  setSliceFlip: (flip) => set({ sliceFlip: flip }),
+  toggleSliceFlip: () => set((s) => ({ sliceFlip: !s.sliceFlip })),
+  setPipeRadius: (radius) => set({ pipeRadius: clampRange(radius, PIPE_RADIUS_RANGE) }),
+  setPipeEndRadius: (radius) => set({ pipeEndRadius: clampRange(radius, PIPE_RADIUS_RANGE) }),
+  setRemeshScope: (scope) => set({ remeshScope: scope }),
+  setRemeshDetailMm: (mm) => set({ remeshDetailMm: clampRange(mm, REMESH_DETAIL_MM_RANGE) }),
+  setRemeshBlendMm: (mm) => set({ remeshBlendMm: clampRange(mm, REMESH_BLEND_MM_RANGE) }),
   setPaintColour: (hex) => set((s) => (/^#[0-9a-fA-F]{6}$/.test(hex) ? { paintColour: hex.toUpperCase() } : s)),
   setClayFinish: (finish) => set({ clayFinish: finish }),
   setPickedPartId: (id) => set({ pickedPartId: id }),

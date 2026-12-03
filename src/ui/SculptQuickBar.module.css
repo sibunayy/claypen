@@ -5,9 +5,12 @@
   bottom: calc(var(--safe-bottom) + var(--space-16));
   z-index: var(--z-chrome);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-4);
+  max-width: calc(100% - var(--safe-left) - var(--safe-right) - var(--space-32));
   padding: var(--space-4);
+  overflow: hidden;
   border-radius: var(--radius-pill);
   background: var(--surface-glass);
   backdrop-filter: var(--backdrop-blur);
@@ -19,7 +22,8 @@
 
 /* The tool rail floats at the left edge of this pane in 3D-only mode: sit clear of it. */
 .bar[data-rail-in-pane='true'] {
-  left: calc(var(--safe-left) + var(--space-16) + 72px);
+  left: calc(var(--safe-left) + var(--space-16) + 84px);
+  max-width: calc(100% - var(--safe-left) - var(--safe-right) - var(--space-32) - 84px);
 }
 
 .btn {

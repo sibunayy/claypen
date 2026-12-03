@@ -2,7 +2,7 @@ import { FINISH_PRESETS } from '../../store/finishes';
 import { useUIStore, type ClayFinishId } from '../../store/uiStore';
 import styles from '../InspectorContent.module.css';
 
-const FINISH_LIST: readonly ClayFinishId[] = ['matte', 'glossy', 'pastel', 'ceramic'];
+const FINISH_LIST: readonly ClayFinishId[] = ['matte', 'glossy', 'pastel', 'ceramic', 'sculptClay'];
 
 /** Studio Finish: always the last section of the Inspector tab. */
 export function FinishSection() {

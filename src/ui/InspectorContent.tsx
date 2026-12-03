@@ -8,7 +8,10 @@ import { GroupInspector } from './inspector/GroupInspector';
 import { LayersPanel } from './inspector/LayersPanel';
 import { NothingSelected, PartInspector } from './inspector/PartInspector';
 import { PaintSection } from './inspector/PaintSection';
+import { PipeSection } from './inspector/PipeSection';
+import { RemeshSection } from './inspector/RemeshSection';
 import { SculptSection } from './inspector/SculptSection';
+import { SliceSection } from './inspector/SliceSection';
 import styles from './InspectorContent.module.css';
 
 /**
@@ -27,6 +30,13 @@ export function InspectorContent() {
   // Brush controls lead while a 3D brush is the live tool; Select / 2D context shows the part.
   const brushTool = useUIStore((s) =>
     is3DContext(s) && isBrushTool3D(s.activeTool3D) ? (s.activeTool3D as BrushToolId) : null,
+  );
+
+  // Whole-model tools (Slice, Pipe, Voxel Remesh) lead with their own section while they are live.
+  const modelTool = useUIStore((s) =>
+    is3DContext(s) && (s.activeTool3D === 'slice' || s.activeTool3D === 'pipe' || s.activeTool3D === 'remesh')
+      ? s.activeTool3D
+      : null,
   );
 
   const inspectorTabRef = useRef<HTMLButtonElement>(null);
@@ -95,7 +105,13 @@ export function InspectorContent() {
       >
         {inspectorTab === 'inspector' ? (
           <div className={styles.inspectorSections}>
-            {brushTool === 'paint' ? (
+            {modelTool === 'slice' ? (
+              <SliceSection />
+            ) : modelTool === 'pipe' ? (
+              <PipeSection />
+            ) : modelTool === 'remesh' ? (
+              <RemeshSection />
+            ) : brushTool === 'paint' ? (
               <PaintSection />
             ) : brushTool ? (
               <SculptSection tool={brushTool} />

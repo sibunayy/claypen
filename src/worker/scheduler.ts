@@ -18,6 +18,7 @@ import type {
   PrintCheckRequest,
   PrintReportResponse,
   StlParsedResponse,
+  VoxelRemeshedResponse,
   WorkerRequest,
   WorkerResponse,
 } from './protocol';
@@ -35,7 +36,8 @@ function isJobResponse(msg: WorkerResponse): msg is JobResponse {
     msg.type === 'assetRegistered' ||
     msg.type === 'stlParsed' ||
     msg.type === 'printReport' ||
-    msg.type === 'exportReady'
+    msg.type === 'exportReady' ||
+    msg.type === 'voxelRemeshed'
   );
 }
 
@@ -65,6 +67,14 @@ export interface ExportModelParams {
   readonly voxelSizeMm?: number;
   readonly upAxis?: 'y' | 'z';
   readonly previewPng?: ArrayBuffer;
+}
+
+export interface VoxelRemeshParams {
+  readonly parts: readonly ScenePart[];
+  /** Detail: voxel size in mm (the worker raises it when the grid would not fit in memory). */
+  readonly voxelSizeMm: number;
+  /** Smooth Join: blend radius in mm applied to every additive part for this one pass. */
+  readonly blendRadiusMm: number;
 }
 
 export interface ExportJob {
@@ -140,7 +150,7 @@ export class GeometryScheduler {
   /** Main-thread copies of registered assets so a restarted worker can be re-seeded. */
   private readonly registeredAssets = new Map<
     string,
-    { positions: Float32Array; indices: Uint32Array }
+    { positions: Float32Array; indices: Uint32Array; colors?: Float32Array }
   >();
   private latestPrintJobId = 0;
 
@@ -184,6 +194,7 @@ export class GeometryScheduler {
         assetId,
         positions: asset.positions,
         indices: asset.indices,
+        ...(asset.colors ? { colors: asset.colors } : {}),
       });
     }
     return w;
@@ -235,14 +246,39 @@ export class GeometryScheduler {
     assetId: string,
     positions: Float32Array,
     indices: Uint32Array,
-    options: { transfer?: boolean } = {},
+    options: { transfer?: boolean; colors?: Float32Array } = {},
   ): Promise<AssetRegisteredResponse | null> {
     const transfer = options.transfer === true;
-    if (!transfer) this.registeredAssets.set(assetId, { positions, indices });
+    const colors = options.colors;
+    if (!transfer) this.registeredAssets.set(assetId, { positions, indices, ...(colors ? { colors } : {}) });
     return this.runJob<AssetRegisteredResponse>(
-      (jobId) => ({ type: 'registerAsset', jobId, assetId, positions, indices }),
-      transfer ? [positions.buffer, indices.buffer] : [],
+      (jobId) => ({
+        type: 'registerAsset',
+        jobId,
+        assetId,
+        positions,
+        indices,
+        ...(colors ? { colors } : {}),
+      }),
+      transfer ? [positions.buffer, indices.buffer, ...(colors ? [colors.buffer] : [])] : [],
     ).promise;
+  }
+
+  /**
+   * Voxel Remesh: fuses `params.parts` into ONE watertight mesh in the worker. Register every mesh
+   * the parts reference first. Resolves `null` when cancelled; rejects on a worker failure.
+   */
+  voxelRemesh(params: VoxelRemeshParams): {
+    readonly jobId: number;
+    readonly promise: Promise<VoxelRemeshedResponse | null>;
+  } {
+    return this.runJob<VoxelRemeshedResponse>((jobId) => ({
+      type: 'voxelRemesh',
+      jobId,
+      parts: params.parts,
+      voxelSizeMm: params.voxelSizeMm,
+      blendRadiusMm: params.blendRadiusMm,
+    }));
   }
 
   /** Parses an STL off the main thread. The input buffer is transferred (neutered) by default. */

@@ -30,7 +30,8 @@ import {
 import { computeLocalBox } from '../sdf/bounds';
 import { sampleShapeContour } from '../sdf/contour';
 import { resolveEyeGeometry } from '../sdf/eyes';
-import { importedMeshLocalBox, type MeshGeometryRegistry } from '../sdf/importedMesh';
+import { importedMeshLocalBox, isMeshAssetShape, type MeshGeometryRegistry } from '../sdf/importedMesh';
+import { pipeAsLimbParams } from '../sdf/pipe';
 import { limbPointRadii, limbRadii } from '../sdf/limb';
 import { profileScaleAt, resolveSideProfile } from '../sdf/primitives';
 import { sampleSmileArc, smileRadius } from '../sdf/smile';
@@ -354,10 +355,13 @@ function buildBody(
   const rot = rotationMatrixOf(part.transform);
   switch (part.shape) {
     case 'importedMesh':
+    case 'sculptedMesh':
       return buildImportedBody(part, view, mirror, rot, geometry);
-    case 'limb': {
-      const spine = (part.params.spine ?? []).map((p): Vec3 => [p[0], p[1], p[2]]);
-      const { r0, r1 } = limbRadii(part.params);
+    case 'limb':
+    case 'pipe': {
+      const params = part.shape === 'pipe' ? pipeAsLimbParams(part.params) : part.params;
+      const spine = (params.spine ?? []).map((p): Vec3 => [p[0], p[1], p[2]]);
+      const { r0, r1 } = limbRadii(params);
       return buildTubeBody(part, view, mirror, rot, spine, limbPointRadii(spine, r0, r1));
     }
     case 'smile': {
@@ -383,9 +387,11 @@ function buildBody(
 function tightLocalBox(part: ScenePart): ReturnType<typeof computeLocalBox> {
   if (
     part.shape === 'limb' ||
+    part.shape === 'pipe' ||
     part.shape === 'eyes' ||
     part.shape === 'smile' ||
-    part.shape === 'importedMesh'
+    part.shape === 'importedMesh' ||
+    part.shape === 'sculptedMesh'
   ) {
     return computeLocalBox(part);
   }
@@ -454,9 +460,11 @@ function buildHandles(part: ScenePart, view: ProjectionView): ProjectedHandles {
 
   const extruded =
     part.shape !== 'limb' &&
+    part.shape !== 'pipe' &&
     part.shape !== 'eyes' &&
     part.shape !== 'smile' &&
-    part.shape !== 'importedMesh';
+    part.shape !== 'importedMesh' &&
+    part.shape !== 'sculptedMesh';
   let frontTaper: Vec2 | null = null;
   let backTaper: Vec2 | null = null;
   if (extruded) {
@@ -497,7 +505,7 @@ export function projectPart(
   // An imported mesh without its asset yet falls back to a box hull; never memoise that, so the
   // real silhouette appears the moment the asset registers.
   const assetReady =
-    part.shape !== 'importedMesh' ||
+    !isMeshAssetShape(part.shape) ||
     (part.params.assetId !== undefined && geometry?.has(part.params.assetId) === true);
   let perView = projectionCache.get(part);
   const cached = assetReady ? perView?.get(view) : undefined;
@@ -651,7 +659,7 @@ function projectDocumentPartCached(
 ): ProjectedPart {
   // Imported meshes whose asset is still loading are never memoised (see `projectPart`).
   if (
-    part.shape === 'importedMesh' &&
+    isMeshAssetShape(part.shape) &&
     !(part.params.assetId !== undefined && geometry?.has(part.params.assetId) === true)
   ) {
     return projectPart({ ...part, transform, mirrorX: mirrored }, view, geometry);

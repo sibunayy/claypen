@@ -3,6 +3,7 @@
 
 import { buildFreehandContour } from '../geometry/freehand';
 import type { Vec2, Vec3 } from '../geometry/transforms';
+import { contourInscribedRadius } from '../mesh/inflate2d';
 import { limbPointRadii, limbRadii } from '../sdf/limb';
 import {
   DEFAULT_SMILE_CONTROL,
@@ -42,6 +43,8 @@ export const SHAPE_LABELS: Record<ShapeKind, string> = {
   eyes: 'Eyes',
   smile: 'Smile',
   importedMesh: 'Imported Model',
+  sculptedMesh: 'Sculpted Mesh',
+  pipe: 'Pipe',
 };
 
 export interface BasePartInit {
@@ -92,39 +95,50 @@ export interface ShapeToolOptions {
   starInnerRatio?: number;
 }
 
-/** Sensible default parameters for each of the 9 parametric shapes at a given `size` (mm). */
+/**
+ * Plump, spherical-by-default parameters for each of the 9 parametric shapes at a given `size`
+ * (mm). Dome heights match the cross-section width so a Circle is a true 3D sphere, an Egg / Drop
+ * / Capsule has a round cross-section, and flat-outline shapes (star, heart, triangle, moon)
+ * inflate into pillowed balloons instead of cookie-cutter slabs.
+ */
 export function defaultParametricParams(kind: ParametricShapeKind, options: ShapeToolOptions = {}): ShapeParams {
   const r = options.size ?? 14;
-  const halfThickness = Math.max(3, r * 0.55);
-  const roundness = Math.min(4, Math.max(1.5, r * 0.2));
+  const bevel = Math.min(5, Math.max(1.5, r * 0.2));
   switch (kind) {
-    case 'circle':
-      return { radius: r, roundness: Math.max(2, r * 0.35), halfThickness };
+    case 'circle': {
+      // Silhouette radius = radius + roundness; dome height = the same → a true sphere.
+      const roundness = Math.max(2, r * 0.35);
+      return { radius: r, roundness, halfThickness: r + roundness };
+    }
     case 'roundedBox':
-      return { radius: r, height: r * 0.8, roundness: Math.max(2, r * 0.3), halfThickness };
-    case 'star':
+      return { radius: r, height: r * 0.8, roundness: r * 0.4, halfThickness: r * 0.7 };
+    case 'star': {
+      const roundness = Math.max(1.5, r * 0.22);
       return {
         radius: r,
-        roundness: Math.max(1, r * 0.1),
-        halfThickness: Math.max(3, r * 0.4),
+        roundness,
+        halfThickness: Math.max(3, r * 0.5),
         points: options.starPoints ?? 5,
         innerRatio: options.starInnerRatio ?? 0.48,
       };
+    }
     case 'heart':
-      return { radius: r, roundness: Math.max(1, r * 0.12), halfThickness };
+      return { radius: r, roundness: Math.max(1.5, r * 0.2), halfThickness: Math.max(3, r * 0.65) };
     case 'egg':
-      return { radius: r * 0.8, height: r * 1.05, roundness, halfThickness };
-    case 'capsule':
-      return { radius: r * 0.55, height: r * 0.9, roundness: Math.max(1.5, r * 0.18), halfThickness: r * 0.55 };
+      return { radius: r * 0.8, height: r * 1.05, roundness: bevel, halfThickness: r * 0.8 + bevel };
+    case 'capsule': {
+      const roundness = Math.max(1.5, r * 0.18);
+      return { radius: r * 0.55, height: r * 0.9, roundness, halfThickness: r * 0.55 + roundness };
+    }
     case 'triangle':
-      return { radius: r, roundness: Math.max(1.5, r * 0.15), halfThickness };
+      return { radius: r, roundness: Math.max(1.5, r * 0.2), halfThickness: Math.max(3, r * 0.55) };
     case 'drop':
-      return { radius: r * 0.75, height: r * 1.25, roundness, halfThickness };
+      return { radius: r * 0.75, height: r * 1.25, roundness: bevel, halfThickness: r * 0.75 + bevel };
     case 'moon':
       return {
         radius: r,
-        roundness: Math.max(1, r * 0.1),
-        halfThickness: Math.max(3, r * 0.4),
+        roundness: Math.max(1.5, r * 0.15),
+        halfThickness: Math.max(3, r * 0.45),
         innerRadius: r * 0.8,
         cutOffset: r * 0.55,
       };
@@ -137,7 +151,7 @@ export function createShapePart(
   options: ShapeToolOptions = {},
 ): DocumentPart {
   return basePart(init, kind, defaultParametricParams(kind, options), {
-    meltRadius: 4,
+    meltRadius: 0,
     operation: 'add',
   });
 }
@@ -147,20 +161,25 @@ export interface FreehandPartInit extends BasePartInit {
   roundness?: number;
 }
 
-/** Freehand part from an ALREADY clean contour (see `buildFreehandContour`). */
+/**
+ * Freehand part from an ALREADY clean contour (see `buildFreehandContour`). The dome height
+ * defaults to the contour's inscribed radius (thickness ratio 1.0) with full-round profile
+ * roundness, so a drawn loop inflates into a plump spherical clay pillow — never a flat slab.
+ */
 export function createFreehandPart(contour: readonly Vec2[], init: FreehandPartInit): DocumentPart {
   let maxR = 1;
   for (const p of contour) maxR = Math.max(maxR, Math.hypot(p[0], p[1]));
+  const inscribed = Math.max(1.5, contourInscribedRadius(contour));
   return basePart(
     init,
     'freehand',
     {
       radius: maxR,
-      roundness: init.roundness ?? 2.5,
-      halfThickness: init.halfThickness ?? Math.max(3, Math.min(10, maxR * 0.4)),
+      roundness: init.roundness ?? inscribed,
+      halfThickness: init.halfThickness ?? inscribed,
       contour: contour.map((p): [number, number] => [p[0], p[1]]),
     },
-    { meltRadius: 4, operation: 'add' },
+    { meltRadius: 0, operation: 'add' },
   );
 }
 
@@ -191,7 +210,7 @@ export function createLimbPart(spine: readonly Vec3[], init: LimbPartInit): Docu
       endThickness,
       roundCaps: init.roundCaps ?? true,
     },
-    { meltRadius: 4, operation: 'add' },
+    { meltRadius: 0, operation: 'add' },
   );
 }
 
@@ -216,7 +235,7 @@ export function createEyesPart(init: EyesPartInit): DocumentPart {
     ...(init.pupilColour ? { pupilColour: init.pupilColour } : {}),
   };
   return basePart({ ...init, colour: init.colour ?? EYE_WHITE }, 'eyes', params, {
-    meltRadius: 1.5,
+    meltRadius: 0,
     operation: 'add',
   });
 }
@@ -243,7 +262,7 @@ export function createSmilePart(init: SmilePartInit): DocumentPart {
     smileMode: mode,
   };
   return basePart(init, 'smile', params, {
-    meltRadius: mode === 'crease' ? 1.2 : 1.0,
+    meltRadius: 0,
     operation: mode === 'crease' ? 'subtract' : 'add',
   });
 }
@@ -272,7 +291,63 @@ export function createImportedMeshPart(init: ImportedMeshPartInit): DocumentPart
       meshMin: [init.meshMin[0], init.meshMin[1], init.meshMin[2]],
       meshMax: [init.meshMax[0], init.meshMax[1], init.meshMax[2]],
     },
-    { meltRadius: 1.5, operation: 'add' },
+    { meltRadius: 0, operation: 'add' },
+  );
+}
+
+export interface SculptedMeshPartInit extends BasePartInit {
+  /** Local (centred, unscaled) AABB of the sculpted mesh in mm. */
+  meshMin: readonly [number, number, number];
+  meshMax: readonly [number, number, number];
+}
+
+/** A part whose geometry the user sculpted directly; the triangles live in the asset store. */
+export function createSculptedMeshPart(assetId: string, options: SculptedMeshPartInit): DocumentPart {
+  const hx = (options.meshMax[0] - options.meshMin[0]) * 0.5;
+  const hy = (options.meshMax[1] - options.meshMin[1]) * 0.5;
+  const hz = (options.meshMax[2] - options.meshMin[2]) * 0.5;
+  return basePart(
+    options,
+    'sculptedMesh',
+    {
+      radius: Math.max(hx, hy, hz, 1),
+      roundness: 0,
+      halfThickness: Math.max(hz, 0.5),
+      assetId,
+      meshMin: [options.meshMin[0], options.meshMin[1], options.meshMin[2]],
+      meshMax: [options.meshMax[0], options.meshMax[1], options.meshMax[2]],
+    },
+    { meltRadius: 0, operation: 'add' },
+  );
+}
+
+export interface PipePartInit extends BasePartInit {
+  /** Tube radius at the first point, mm (default 2.5). */
+  radius?: number;
+  /** Tube radius at the last point, mm (default = `radius`). */
+  endRadius?: number;
+  /** Join the last point back to the first. */
+  closed?: boolean;
+}
+
+/** A smooth round tube swept through `points` (local XYZ, mm). */
+export function createPipePart(points: readonly Vec3[], options: PipePartInit): DocumentPart {
+  const radius = options.radius ?? 2.5;
+  const endRadius = options.endRadius ?? radius;
+  const maxR = Math.max(radius, endRadius);
+  return basePart(
+    options,
+    'pipe',
+    {
+      radius: maxR,
+      roundness: 0,
+      halfThickness: maxR,
+      pipePoints: points.map((p): [number, number, number] => [p[0], p[1], p[2]]),
+      pipeRadius: radius,
+      pipeEndRadius: endRadius,
+      pipeClosed: options.closed === true,
+    },
+    { meltRadius: 0, operation: 'add' },
   );
 }
 

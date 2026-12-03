@@ -1,15 +1,18 @@
 import { compiledOperation } from '../../core/document/toSceneParts';
 import type { DocumentPart } from '../../core/document/types';
 import { useDocumentStore } from '../../store/documentStore';
-import { IconCutOut, IconDuplicate, IconMirrorX, IconTrash } from '../Icons';
+import { useUIStore } from '../../store/uiStore';
+import { IconCutOut, IconDuplicate, IconMirrorX, IconRemesh, IconTrash } from '../Icons';
 import styles from './Inspector.module.css';
 
-/** Quick actions: Cut Out, Mirror X, Duplicate, Delete. */
+/** Quick actions: Cut Out, Mirror X, Duplicate, Delete, Voxel Remesh. */
 export function ActionsSection({ part }: { part: DocumentPart }) {
   const toggleCutOut = useDocumentStore((s) => s.toggleCutOut);
   const toggleMirror = useDocumentStore((s) => s.toggleMirror);
   const duplicatePart = useDocumentStore((s) => s.duplicatePart);
   const deleteSelectedPart = useDocumentStore((s) => s.deleteSelectedPart);
+  const openTool3D = useUIStore((s) => s.openTool3D);
+  const setRemeshScope = useUIStore((s) => s.setRemeshScope);
   const cut = compiledOperation(part) === 'subtract';
 
   return (
@@ -50,6 +53,20 @@ export function ActionsSection({ part }: { part: DocumentPart }) {
           Delete
         </button>
       </div>
+      <button
+        type="button"
+        className={`${styles.actionBtn} ${styles.fullBtn}`}
+        disabled={part.locked}
+        data-testid="inspector-voxel-remesh"
+        title="Fuse this part into one smooth, sculptable piece"
+        onClick={() => {
+          setRemeshScope('selected');
+          openTool3D('remesh');
+        }}
+      >
+        <IconRemesh />
+        Voxel Remesh
+      </button>
     </div>
   );
 }

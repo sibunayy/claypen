@@ -13,6 +13,8 @@
 
 import { migrateDocument, SCHEMA_VERSION } from '../core/document/migrate';
 import type { ClayDocument } from '../core/document/types';
+import { persistAssets } from '../assets/assetStore';
+import { isMeshAssetShape } from '../core/sdf/importedMesh';
 import { STORE_META, STORE_PROJECTS, getOpenDb, openClayPenDb } from './db';
 
 export interface StoredProject {
@@ -69,7 +71,7 @@ const known = new Map<string, { createdAt: number; thumbnailDataUrl: string | nu
 export function assetIdsOf(doc: ClayDocument): string[] {
   const ids = new Set<string>();
   for (const part of doc.parts) {
-    if (part.shape === 'importedMesh' && part.params.assetId !== undefined) ids.add(part.params.assetId);
+    if (isMeshAssetShape(part.shape) && part.params.assetId !== undefined) ids.add(part.params.assetId);
   }
   return [...ids].sort();
 }
@@ -206,6 +208,8 @@ function buildRecord(input: SaveProjectInput, existing: StoredProject | null): S
  * already open, so a `pagehide` / `visibilitychange` flush is in flight before the page goes away.
  */
 export async function saveProject(input: SaveProjectInput): Promise<StoredProject> {
+  // Sculpted meshes live in memory until a saved toy references them: write those now.
+  persistAssets(assetIdsOf(input.document));
   const live = getOpenDb();
   const touch = input.touchUpdatedAt !== false;
   // A thumbnail-only refresh must keep the stored updatedAt: that needs the existing row.

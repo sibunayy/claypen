@@ -117,16 +117,10 @@ test('Pull sculpts the clay as ONE undo step; Undo rolls back and Redo restores'
   await expect(toast(page)).toHaveText('Undid Pull Clay');
   await expect(undoBtn(page)).toHaveAttribute('aria-disabled', 'true'); // exactly one entry
   await expect(redoBtn(page)).toHaveAttribute('aria-disabled', 'false');
-  await expect(page.getByTestId('reset-sculpt')).toHaveCount(0); // sculpt is empty again
 
   await redoBtn(page).click();
   await expect(toast(page)).toHaveText('Redid Pull Clay');
   await expect(undoBtn(page)).toHaveAttribute('title', 'Undo Pull Clay');
-  await expect(page.getByTestId('reset-sculpt')).toBeVisible();
-
-  // Reset Sculpt is itself one plain-English undo step.
-  await page.getByTestId('reset-sculpt').click();
-  await expect(undoBtn(page)).toHaveAttribute('title', 'Undo Clear Sculpt');
 });
 
 test('Groove (V Sharp → U Soft) commits as an undoable stroke', async ({ page }) => {
@@ -149,7 +143,7 @@ test('Groove (V Sharp → U Soft) commits as an undoable stroke', async ({ page 
   await expect(toast(page)).toHaveText('Redid Groove');
 });
 
-test('Paint shows on the clay and survives Melt changes (non-destructive colour)', async ({ page }) => {
+test('Paint shows on the clay and stays on it when the part moves (colour lives in the mesh)', async ({ page }) => {
   await open3D(page);
   const before = await paintPixels(page);
 
@@ -163,24 +157,21 @@ test('Paint shows on the clay and survives Melt changes (non-destructive colour)
   await expect.poll(() => paintPixels(page), { timeout: 8000 }).toBeGreaterThan(before + 300);
   const painted = await paintPixels(page);
 
-  // Switch to Select, pick the body, then change its Melt: the shape re-meshes, the paint stays.
+  // Switch to Select, pick the body and nudge it: the mesh moves on the GPU, the paint stays on it.
   await tool(page, 'Select').click();
   const [cx, cy] = await clayCentre(page);
   await page.mouse.click(cx, cy);
   await expect(page.getByText('Picked part')).toBeVisible();
-  await page.getByRole('button', { name: /^Melt:/ }).click();
-  const field = page.getByRole('textbox', { name: /Melt exact value/ });
-  await field.fill('10');
-  await field.press('Enter');
-  await expect(page.getByRole('button', { name: /^Melt: 10\.0 mm/ })).toBeVisible();
-  await page.waitForTimeout(1200);
-
+  await page.keyboard.press('ArrowRight');
+  await expect(undoBtn(page)).toHaveAttribute('title', 'Undo Nudge');
+  await page.waitForTimeout(300);
   await expect.poll(() => paintPixels(page), { timeout: 8000 }).toBeGreaterThan(Math.max(before + 300, painted * 0.5));
 
-  // Clear Paint is its own undo step and removes the colour again.
-  await tool(page, 'Paint').click();
-  await page.getByTestId('clear-paint').click();
-  await expect(undoBtn(page)).toHaveAttribute('title', 'Undo Clear Paint');
+  // Undo the nudge, then both paint strokes: the colour is gone again.
+  await undoBtn(page).click();
+  await undoBtn(page).click();
+  await undoBtn(page).click();
+  await expect(toast(page)).toHaveText('Undid Paint');
   await expect.poll(() => paintPixels(page), { timeout: 8000 }).toBeLessThan(before + 120);
 });
 

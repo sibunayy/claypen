@@ -5,28 +5,25 @@
   bottom: calc(var(--safe-bottom) + var(--space-16));
   z-index: var(--z-chrome);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-6);
   max-width: calc(100% - var(--safe-left) - var(--safe-right) - var(--space-32));
   padding: var(--space-4);
-  border-radius: var(--radius-pill);
+  border-radius: 30px;
   background: var(--surface-glass);
   backdrop-filter: var(--backdrop-blur);
   -webkit-backdrop-filter: var(--backdrop-blur);
   border: 1px solid var(--hairline-raised);
   box-shadow: var(--glass-inset), var(--shadow-chrome);
   touch-action: manipulation;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.bar::-webkit-scrollbar {
-  display: none;
+  overflow: hidden;
 }
 
 /* The tool rail floats at the left edge of this pane in 3D-only mode: sit clear of it. */
 .bar[data-rail-in-pane='true'] {
-  left: calc(var(--safe-left) + var(--space-16) + 72px);
+  left: calc(var(--safe-left) + var(--space-16) + 84px);
+  max-width: calc(100% - var(--safe-left) - var(--safe-right) - var(--space-32) - 84px);
 }
 
 .modeGroup,
@@ -38,7 +35,8 @@
   border-radius: var(--radius-pill);
   background: var(--surface-segment-bg);
   border: 1px solid var(--hairline);
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 
 .modeBtn,
@@ -47,7 +45,7 @@
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-height: 40px;
+  min-height: 44px;
   min-width: 44px;
   padding: 0 var(--space-8);
   border: none;
@@ -140,7 +138,7 @@
 
   .modeBtn,
   .gridBtn {
-    min-width: 40px;
-    padding: 0 var(--space-6);
+    min-width: 44px;
+    padding: 0 var(--space-4);
   }
 }

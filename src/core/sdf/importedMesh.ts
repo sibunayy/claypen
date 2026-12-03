@@ -7,7 +7,12 @@
 // each referencing ScenePart (a shallow copy), keeping every evaluator signature unchanged.
 
 import type { MeshBVH } from './bvh';
-import type { ScenePart, ShapeParams } from './types';
+import type { ScenePart, ShapeKind, ShapeParams } from './types';
+
+/** True for shapes whose geometry lives in the asset store (imported STL or sculpted mesh). */
+export function isMeshAssetShape(shape: ShapeKind): shape is 'importedMesh' | 'sculptedMesh' {
+  return shape === 'importedMesh' || shape === 'sculptedMesh';
+}
 
 /** Read-only lookup of acceleration structures by content-hash asset id. */
 export type MeshBvhRegistry = ReadonlyMap<string, MeshBVH>;
@@ -73,7 +78,7 @@ export function resolveImportedMeshes(
   let out: ScenePart[] | null = null;
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
-    if (!p || p.shape !== 'importedMesh' || p.bvh) continue;
+    if (!p || !isMeshAssetShape(p.shape) || p.bvh) continue;
     const id = p.params.assetId;
     const bvh = id === undefined ? undefined : registry.get(id);
     if (!bvh) continue;

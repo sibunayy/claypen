@@ -26,7 +26,8 @@ const QUICK_TAP_MS = 250;
 const QUICK_TAP_DRIFT_PX = 10;
 /** A touch within this window of the last pen event still counts as "pen in use" (palm rejection). */
 const PEN_GRACE_MS = 600;
-const MAX_COALESCED = 8;
+/** Coalesced Pencil points kept per pointermove (evenly spaced, newest always included). */
+const MAX_COALESCED = 3;
 
 export interface RouterHost {
   stopInertia(): void;
@@ -39,14 +40,27 @@ export interface RouterHost {
   openPartMenuAt(clientX: number, clientY: number): boolean;
   showHover(clientX: number, clientY: number, tool: BrushToolId): void;
   hideHover(): void;
+  /** Asks for ONE animation frame (the controller's render-on-demand tick) to drain queued stroke samples. */
+  requestFrame(): void;
   /** Highest-priority transform gizmo hooks (only wired when the Transform tool is active). */
   gizmoHitTest?(clientX: number, clientY: number): boolean;
   gizmoDragStart?(clientX: number, clientY: number): boolean;
   gizmoDragMove?(clientX: number, clientY: number): void;
   gizmoDragEnd?(commit: boolean): void;
+  /** Slice tool: a single-pointer drag draws a cut line anywhere in the pane (released = cut). */
+  sliceBegin?(clientX: number, clientY: number): void;
+  sliceMove?(clientX: number, clientY: number): void;
+  sliceEnd?(commit: boolean): void;
+  /** Pipe tool: highest-priority knot handles of the selected pipe, then free drawing. */
+  pipeKnotBegin?(clientX: number, clientY: number): boolean;
+  pipeKnotMove?(clientX: number, clientY: number): void;
+  pipeKnotEnd?(commit: boolean): void;
+  pipeDrawBegin?(clientX: number, clientY: number): boolean;
+  pipeDrawMove?(clientX: number, clientY: number): void;
+  pipeDrawEnd?(commit: boolean): void;
 }
 
-type Mode = 'none' | 'orbit' | 'stroke' | 'gesture' | 'gizmo';
+type Mode = 'none' | 'orbit' | 'stroke' | 'gesture' | 'gizmo' | 'slice' | 'pipeDraw' | 'pipeKnot';
 
 interface Tracked {
   readonly id: number;
@@ -86,6 +100,8 @@ export class PointerRouter {
   private longPressTimer: number | null = null;
   private longPressFired = false;
   private gesture: { cx: number; cy: number; dist: number } | null = null;
+  /** Stroke samples waiting for the next frame (a handful per move at most). */
+  private pending: InputSample[] = [];
 
   private penEverSeen = false;
   private penDownCount = 0;
@@ -104,10 +120,29 @@ export class PointerRouter {
     canvas.addEventListener('pointerleave', this.onLeave);
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
     canvas.addEventListener('contextmenu', this.onContextMenu);
+    // iPadOS Safari must never claim a Pencil / finger drag on the canvas (Scribble, scroll, system
+    // gestures) or cancel the pointer mid-stroke.
+    canvas.addEventListener('touchstart', this.onTouchBlock, { passive: false });
+    canvas.addEventListener('touchmove', this.onTouchBlock, { passive: false });
+    // A dropped pointer capture (or a release outside the canvas) must never leave a stroke stuck.
+    window.addEventListener('pointerup', this.onWindowUp);
+    window.addEventListener('pointercancel', this.onWindowCancel);
   }
 
   get pointerCount(): number {
     return this.pointers.size;
+  }
+
+  /** True while any single-pointer interaction (stroke, gizmo, slice line, pipe) is in flight. */
+  get busy(): boolean {
+    return this.mode === 'stroke' || this.mode === 'gizmo' || this.mode === 'slice' || this.mode === 'pipeDraw' || this.mode === 'pipeKnot';
+  }
+
+  /** Ends (or abandons) a Slice / Pipe interaction in flight. */
+  private endToolMode(commit: boolean): void {
+    if (this.mode === 'slice') this.host.sliceEnd?.(commit);
+    else if (this.mode === 'pipeDraw') this.host.pipeDrawEnd?.(commit);
+    else if (this.mode === 'pipeKnot') this.host.pipeKnotEnd?.(commit);
   }
 
   dispose(): void {
@@ -119,7 +154,14 @@ export class PointerRouter {
     c.removeEventListener('pointerleave', this.onLeave);
     c.removeEventListener('wheel', this.onWheel);
     c.removeEventListener('contextmenu', this.onContextMenu);
+    c.removeEventListener('touchstart', this.onTouchBlock);
+    c.removeEventListener('touchmove', this.onTouchBlock);
+    window.removeEventListener('pointerup', this.onWindowUp);
+    window.removeEventListener('pointercancel', this.onWindowCancel);
+    this.pending = [];
     this.clearLongPress();
+    this.endToolMode(false);
+    this.mode = 'none';
     if (this.sculpt.active) this.sculpt.cancel();
     for (const id of Array.from(this.pointers.keys())) this.releaseCapture(id);
     this.pointers.clear();
@@ -128,7 +170,9 @@ export class PointerRouter {
   /** Abandons any in-flight interaction (context lost, Escape, tool change). */
   cancelAll(): void {
     this.clearLongPress();
+    this.pending = [];
     if (this.mode === 'gizmo') this.host.gizmoDragEnd?.(false);
+    this.endToolMode(false);
     if (this.sculpt.active) this.sculpt.cancel();
     for (const id of Array.from(this.pointers.keys())) this.releaseCapture(id);
     this.pointers.clear();
@@ -215,11 +259,17 @@ export class PointerRouter {
       // A second finger cancels the gizmo drag (leaving the object where it was).
       this.host.gizmoDragEnd?.(false);
       this.mode = 'none';
+    } else if (this.mode === 'slice' || this.mode === 'pipeDraw' || this.mode === 'pipeKnot') {
+      // A second finger turns the drag into navigation: the half-drawn line / tube is dropped.
+      this.endToolMode(false);
+      this.mode = 'none';
     } else if (this.mode === 'stroke') {
       // 120 ms accidental-stroke rule: a second finger right after a touch stroke began rolls it back.
       if (this.sculpt.startedWith === 'touch' && t - this.sculpt.startedAt <= ACCIDENT_CANCEL_MS) {
-        this.sculpt.cancel();
+        this.pending = [];
+        this.sculpt.cancel(); // instant rollback of every touched vertex
       } else {
+        this.flush();
         this.sculpt.end();
       }
     }
@@ -242,10 +292,45 @@ export class PointerRouter {
       return;
     }
 
+    // Pipe knot handles of the selected pipe win over drawing (any pointer may grab a handle).
+    const tool = useUIStore.getState().activeTool3D;
+    if (tool === 'pipe' && this.host.pipeKnotBegin?.(e.clientX, e.clientY)) {
+      this.mode = 'pipeKnot';
+      this.tapCandidate = false;
+      this.clearLongPress();
+      this.host.hideHover();
+      return;
+    }
+    if (!this.fingersNavigate(type)) {
+      // Slice: a drag from ANYWHERE (even empty background) draws the cut line.
+      if (tool === 'slice' && this.host.sliceBegin) {
+        this.host.sliceBegin(e.clientX, e.clientY);
+        this.mode = 'slice';
+        this.tapCandidate = false;
+        this.clearLongPress();
+        this.host.hideHover();
+        return;
+      }
+      // Pipe: a drag from anywhere draws a new 3D spline; a short tap still just picks.
+      if (tool === 'pipe' && this.host.pipeDrawBegin?.(e.clientX, e.clientY)) {
+        this.mode = 'pipeDraw';
+        this.tapCandidate = true;
+        this.clearLongPress();
+        this.host.hideHover();
+        return;
+      }
+    }
+
     if (brush && !this.fingersNavigate(type)) {
+      // Zero start delay: the stroke (and its first dab) begins on pointer-down.
       if (this.sculpt.begin(brush, toSample(e, type))) {
         this.mode = 'stroke';
         this.tapCandidate = false;
+        this.pending = [];
+        // Brushes act on the 3D pane whichever tool set the Split-mode rail happens to show;
+        // flip the rail to match so the active tool is visible.
+        const ui = useUIStore.getState();
+        if (ui.viewMode === 'split' && !ui.compact && ui.railContext !== '3d') ui.setRailContext('3d');
         return;
       }
       // Pointer-down on empty background: never leave the user unable to rotate.
@@ -307,8 +392,26 @@ export class PointerRouter {
       return;
     }
 
+    if (this.mode === 'slice') {
+      this.host.sliceMove?.(e.clientX, e.clientY);
+      return;
+    }
+    if (this.mode === 'pipeKnot') {
+      this.host.pipeKnotMove?.(e.clientX, e.clientY);
+      return;
+    }
+    if (this.mode === 'pipeDraw') {
+      if (Math.hypot(e.clientX - tracked.downX, e.clientY - tracked.downY) > TAP_SLOP_PX) this.tapCandidate = false;
+      this.host.pipeDrawMove?.(e.clientX, e.clientY);
+      return;
+    }
+
     if (this.mode === 'stroke') {
-      this.sculpt.move(this.samplesOf(e, type));
+      // Queue (never raycast here): the controller's next animation frame drains the queue, edits
+      // the mesh, uploads it and renders ONCE. No frame is scheduled while the pointer is still.
+      for (const s of this.samplesOf(e, type)) this.pending.push(s);
+      if (this.pending.length > 12) this.pending.splice(0, this.pending.length - 12);
+      this.host.requestFrame();
       return;
     }
 
@@ -356,9 +459,27 @@ export class PointerRouter {
     }
 
     if (this.mode === 'stroke') {
+      this.flush();
       this.sculpt.end();
       this.mode = 'none';
       this.session = null;
+      return;
+    }
+
+    if (this.mode === 'slice' || this.mode === 'pipeKnot') {
+      this.endToolMode(true);
+      this.mode = 'none';
+      this.session = null;
+      return;
+    }
+
+    if (this.mode === 'pipeDraw') {
+      const tap = this.tapCandidate;
+      this.endToolMode(!tap);
+      this.mode = 'none';
+      this.session = null;
+      this.tapCandidate = false;
+      if (tap && this.pointers.size === 0) this.host.pickAt(e.clientX, e.clientY);
       return;
     }
 
@@ -383,13 +504,40 @@ export class PointerRouter {
     this.pointers.delete(e.pointerId);
     this.clearLongPress();
     if (this.mode === 'gizmo') this.host.gizmoDragEnd?.(false);
-    else if (this.mode === 'stroke') this.sculpt.cancel();
+    else if (this.mode === 'stroke') {
+      this.pending = [];
+      this.sculpt.cancel();
+    } else this.endToolMode(false);
     this.tapCandidate = false;
     if (this.pointers.size === 0) {
       this.mode = 'none';
       this.session = null;
       this.gesture = null;
     }
+  };
+
+  /** Applies the queued stroke samples (called by the controller's frame tick, and before a stroke ends). */
+  flush(): boolean {
+    if (this.pending.length === 0) return false;
+    const samples = this.pending;
+    this.pending = [];
+    if (!this.sculpt.active) return false;
+    this.sculpt.move(samples);
+    return true;
+  }
+
+  /** Stops iPadOS Safari claiming touch / Pencil drags on the canvas. */
+  private onTouchBlock = (e: TouchEvent): void => {
+    if (e.cancelable) e.preventDefault();
+  };
+
+  /** Fallbacks for a release that never reaches the canvas (lost capture, pointer left the window). */
+  private onWindowUp = (e: PointerEvent): void => {
+    if (this.pointers.has(e.pointerId)) this.onUp(e);
+  };
+
+  private onWindowCancel = (e: PointerEvent): void => {
+    if (this.pointers.has(e.pointerId)) this.onCancel(e);
   };
 
   private onLeave = (): void => {

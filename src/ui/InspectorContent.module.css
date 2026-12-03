@@ -110,6 +110,11 @@
     border-color var(--duration-fast) var(--ease-spring);
 }
 
+/* An odd final chip (Clay MatCap) spans the row instead of leaving a hole. */
+.finishChip:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
 @media (hover: hover) {
   .finishChip:not(.finishChipActive):hover {
     background: var(--surface-control-hover);

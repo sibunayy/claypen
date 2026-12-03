@@ -16,6 +16,8 @@ export const FINISH_MATERIALS: Readonly<Record<FinishId, FinishMaterial>> = {
   glossy: { label: 'Glossy Toy', roughness: 0.22, metalness: 0, clearcoat: 0.85, clearcoatRoughness: 0.12 },
   pastel: { label: 'Soft Pastel', roughness: 0.94, metalness: 0, clearcoat: 0, clearcoatRoughness: 0 },
   ceramic: { label: 'Ceramic / Chalk', roughness: 0.6, metalness: 0, clearcoat: 0.18, clearcoatRoughness: 0.35 },
+  // A MatCap is viewport-only shading: exported files get plain, fully rough clay.
+  sculptClay: { label: 'Clay MatCap', roughness: 1, metalness: 0, clearcoat: 0, clearcoatRoughness: 0 },
 };
 
 export function finishMaterial(finish: FinishId | undefined): FinishMaterial {

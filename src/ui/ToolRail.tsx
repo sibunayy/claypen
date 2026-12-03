@@ -8,10 +8,13 @@ import {
   IconLimb,
   IconPaint,
   IconPencil,
+  IconPipe,
   IconPull,
   IconPush,
+  IconRemesh,
   IconReshape,
   IconShapes,
+  IconSlice,
   IconSmile,
   IconSmooth,
   IconTransform,
@@ -20,35 +23,39 @@ import styles from './ToolRail.module.css';
 
 interface ToolItem<T extends string> {
   id: T;
+  /** Full name: the accessible name and the long-press tooltip. */
   label: string;
+  /** The 10 px label printed inside the button, so nobody relies on hover to learn a tool. */
+  short: string;
   icon: ReactNode;
   /** Shown instead of the label when the tool is not available yet. */
   unavailable?: string;
 }
 
+const ICON_SIZE = 24;
+
 const TOOLS_2D: Array<ToolItem<Tool2DId>> = [
-  { id: 'select', label: 'Select', icon: <IconCursor /> },
-  { id: 'draw', label: 'Draw', icon: <IconPencil /> },
-  { id: 'shape', label: 'Shapes', icon: <IconShapes /> },
-  { id: 'limb', label: 'Limb', icon: <IconLimb /> },
-  { id: 'eyes', label: 'Eyes', icon: <IconEyes /> },
-  { id: 'smile', label: 'Smile', icon: <IconSmile /> },
-  { id: 'reshape', label: 'Reshape', icon: <IconReshape /> },
+  { id: 'select', label: 'Select', short: 'Select', icon: <IconCursor width={ICON_SIZE} height={ICON_SIZE} /> },
+  { id: 'draw', label: 'Draw', short: 'Draw', icon: <IconPencil width={ICON_SIZE} height={ICON_SIZE} /> },
+  { id: 'shape', label: 'Shapes', short: 'Shapes', icon: <IconShapes width={ICON_SIZE} height={ICON_SIZE} /> },
+  { id: 'reshape', label: 'Reshape', short: 'Reshape', icon: <IconReshape width={ICON_SIZE} height={ICON_SIZE} /> },
+  { id: 'limb', label: 'Limb', short: 'Limb', icon: <IconLimb width={ICON_SIZE} height={ICON_SIZE} /> },
+  { id: 'eyes', label: 'Eyes', short: 'Eyes', icon: <IconEyes width={ICON_SIZE} height={ICON_SIZE} /> },
+  { id: 'smile', label: 'Smile', short: 'Smile', icon: <IconSmile width={ICON_SIZE} height={ICON_SIZE} /> },
 ];
 
 const TOOLS_3D: Array<ToolItem<Tool3DId>> = [
-  { id: 'select', label: 'Select', icon: <IconCursor /> },
-  { id: 'pull', label: 'Pull Clay', icon: <IconPull /> },
-  { id: 'push', label: 'Push Clay', icon: <IconPush /> },
-  { id: 'smooth', label: 'Smooth', icon: <IconSmooth /> },
-  { id: 'grab', label: 'Grab', icon: <IconGrab /> },
-  { id: 'groove', label: 'Groove', icon: <IconGroove /> },
-  { id: 'paint', label: 'Paint', icon: <IconPaint /> },
-  {
-    id: 'transform',
-    label: 'Transform',
-    icon: <IconTransform />,
-  },
+  { id: 'select', label: 'Select', short: 'Select', icon: <IconCursor width={ICON_SIZE} height={ICON_SIZE} /> },
+  { id: 'transform', label: 'Transform', short: 'Move', icon: <IconTransform width={ICON_SIZE} height={ICON_SIZE} /> },
+  { id: 'pull', label: 'Pull Clay', short: 'Pull', icon: <IconPull width={ICON_SIZE} height={ICON_SIZE} /> },
+  { id: 'push', label: 'Push Clay', short: 'Push', icon: <IconPush width={ICON_SIZE} height={ICON_SIZE} /> },
+  { id: 'smooth', label: 'Smooth', short: 'Smooth', icon: <IconSmooth width={ICON_SIZE} height={ICON_SIZE} /> },
+  { id: 'grab', label: 'Grab', short: 'Grab', icon: <IconGrab width={ICON_SIZE} height={ICON_SIZE} /> },
+  { id: 'groove', label: 'Groove', short: 'Crease', icon: <IconGroove width={ICON_SIZE} height={ICON_SIZE} /> },
+  { id: 'paint', label: 'Paint', short: 'Paint', icon: <IconPaint width={ICON_SIZE} height={ICON_SIZE} /> },
+  { id: 'slice', label: 'Slice', short: 'Slice', icon: <IconSlice width={ICON_SIZE} height={ICON_SIZE} /> },
+  { id: 'pipe', label: 'Pipe', short: 'Pipe', icon: <IconPipe width={ICON_SIZE} height={ICON_SIZE} /> },
+  { id: 'remesh', label: 'Voxel Remesh', short: 'Remesh', icon: <IconRemesh width={ICON_SIZE} height={ICON_SIZE} /> },
 ];
 
 export function ToolRail() {
@@ -109,13 +116,14 @@ export function ToolRail() {
                   tabIndex={unavailable ? -1 : 0}
                   title={tool.unavailable ?? tool.label}
                   data-testid={`tool-3d-${tool.id}`}
+                  data-tool-button="true"
                   onClick={() => {
                     if (!unavailable) setActiveTool3d(tool.id);
                   }}
                 >
                   {tool.icon}
-                  <span className={styles.tooltip} aria-hidden="true">
-                    {tool.unavailable ?? tool.label}
+                  <span className={styles.toolLabel} aria-hidden="true">
+                    {tool.short}
                   </span>
                 </button>
               );
@@ -130,11 +138,13 @@ export function ToolRail() {
                   aria-label={tool.label}
                   aria-pressed={active}
                   title={tool.label}
+                  data-testid={`tool-2d-${tool.id}`}
+                  data-tool-button="true"
                   onClick={() => setActiveTool2d(tool.id)}
                 >
                   {tool.icon}
-                  <span className={styles.tooltip} aria-hidden="true">
-                    {tool.label}
+                  <span className={styles.toolLabel} aria-hidden="true">
+                    {tool.short}
                   </span>
                 </button>
               );

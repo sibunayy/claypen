@@ -42,6 +42,8 @@ export const ACCIDENTAL_CANCEL_MS = 120;
 export const LONG_PRESS_MS = 450;
 export const LONG_PRESS_SLOP_PX = 8;
 const MOVE_SLOP_PX = 5;
+/** Extra reach beyond a Reshape point's own hit radius that still counts as "aimed at it". */
+const NEAR_MISS_PX = 44;
 const REMOVE_DISTANCE_PX = 110;
 const DOUBLE_TAP_MS = 340;
 const MIN_POINT_SPACING_MM = 0.35;
@@ -100,6 +102,8 @@ type Interaction =
       moved: boolean;
     }
   | { kind: 'pan'; id: number; lastX: number; lastY: number; moved: boolean; deselectOnTap: boolean; startX: number; startY: number }
+  /** Reshape on empty canvas: the drag does nothing (the canvas never pans); a clean tap may deselect. */
+  | { kind: 'idle'; id: number; deselectOnTap: boolean; startX: number; startY: number }
   | { kind: 'stroke'; id: number; tool: 'draw' | 'limb' }
   | {
       kind: 'place';
@@ -223,6 +227,7 @@ export class InteractionEngine {
     switch (tool) {
       case 'select':
       case 'reshape': {
+        const reshaping = tool === 'reshape';
         const hit = this.hitPart(u, v, slopMm);
         if (hit) {
           const part = this.scene().find((p) => p.id === hit.id);
@@ -235,7 +240,7 @@ export class InteractionEngine {
               bodyIndex: hit.bodyIndex,
               snapshot: part,
               name: dp.name,
-              locked: dp.locked || tool === 'reshape',
+              locked: dp.locked || reshaping,
               start: [u, v],
               startX: s.x,
               startY: s.y,
@@ -244,6 +249,14 @@ export class InteractionEngine {
             this.armLongPress(s, hit.id);
             return;
           }
+        }
+        if (reshaping) {
+          // Reshape never pans: dragging empty canvas does nothing, so a point is never pulled
+          // out from under the finger. A tap that lands near a point (a near-miss) keeps the
+          // selection, so the handles don't vanish; a tap well clear of every point deselects.
+          const nearHandle = hitTestHandles(this.currentHandles(), u, v, camZoom, NEAR_MISS_PX) !== null;
+          this.it = { kind: 'idle', id: s.id, deselectOnTap: !nearHandle, startX: s.x, startY: s.y };
+          return;
         }
         this.it = { kind: 'pan', id: s.id, lastX: s.x, lastY: s.y, moved: false, deselectOnTap: true, startX: s.x, startY: s.y };
         return;
@@ -352,6 +365,8 @@ export class InteractionEngine {
         this.host.panBy(dx, dy);
         break;
       }
+      case 'idle':
+        break;
       case 'stroke':
         this.strokeMove(it, samples);
         break;
@@ -473,6 +488,12 @@ export class InteractionEngine {
         break;
       case 'pan':
         if (!it.moved && it.deselectOnTap) {
+          this.store.selectPart(null);
+          this.selectedVertex = null;
+        }
+        break;
+      case 'idle':
+        if (it.deselectOnTap && Math.hypot(s.x - it.startX, s.y - it.startY) <= MOVE_SLOP_PX) {
           this.store.selectPart(null);
           this.selectedVertex = null;
         }

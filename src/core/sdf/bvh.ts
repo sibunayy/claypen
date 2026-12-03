@@ -26,6 +26,13 @@ export interface MeshBVH {
   queryDistance(px: number, py: number, pz: number): number;
   /** Exact signed distance: negative inside, positive outside. */
   querySignedDistance(px: number, py: number, pz: number): number;
+  /** True when per-vertex colours were supplied (painted sculpted meshes). */
+  readonly hasColours: boolean;
+  /**
+   * Writes the barycentric-interpolated vertex colour (sRGB 0..1) at the surface point closest to
+   * (px, py, pz) into `out`. Returns false (and leaves `out` alone) when the mesh has no colours.
+   */
+  queryColour(px: number, py: number, pz: number, out: [number, number, number]): boolean;
 }
 
 const LEAF_SIZE = 4;
@@ -435,9 +442,12 @@ export function buildMeshBvh(
   assetId: string,
   positions: Float32Array,
   indices: Uint32Array,
+  vertexColours?: Float32Array,
 ): MeshBVH {
   const triCount = Math.floor(indices.length / 3);
   const vertexCount = Math.floor(positions.length / 3);
+  const colours =
+    vertexColours && vertexColours.length === vertexCount * 3 && vertexCount > 0 ? vertexColours : undefined;
   const tree = buildTree(positions, indices, triCount);
   const topo = buildTopology(positions, indices, triCount);
   const { bounds: nb, first, count, order } = tree;
@@ -645,6 +655,52 @@ export function buildMeshBvh(
     return insideByParity(px, py, pz) ? -dist : dist;
   };
 
+  /** Barycentric vertex colour at the closest surface point (see `MeshBVH.queryColour`). */
+  const colourAt = (px: number, py: number, pz: number, out: [number, number, number]): boolean => {
+    if (!colours) return false;
+    const tri = nearest(px, py, pz);
+    if (tri < 0) return false;
+    const v0 = indices[tri * 3] ?? 0;
+    const v1 = indices[tri * 3 + 1] ?? 0;
+    const v2 = indices[tri * 3 + 2] ?? 0;
+    const ax = positions[v0 * 3] ?? 0;
+    const ay = positions[v0 * 3 + 1] ?? 0;
+    const az = positions[v0 * 3 + 2] ?? 0;
+    const e1x = (positions[v1 * 3] ?? 0) - ax;
+    const e1y = (positions[v1 * 3 + 1] ?? 0) - ay;
+    const e1z = (positions[v1 * 3 + 2] ?? 0) - az;
+    const e2x = (positions[v2 * 3] ?? 0) - ax;
+    const e2y = (positions[v2 * 3 + 1] ?? 0) - ay;
+    const e2z = (positions[v2 * 3 + 2] ?? 0) - az;
+    const qx = best.x - ax;
+    const qy = best.y - ay;
+    const qz = best.z - az;
+    const d00 = e1x * e1x + e1y * e1y + e1z * e1z;
+    const d01 = e1x * e2x + e1y * e2y + e1z * e2z;
+    const d11 = e2x * e2x + e2y * e2y + e2z * e2z;
+    const d20 = qx * e1x + qy * e1y + qz * e1z;
+    const d21 = qx * e2x + qy * e2y + qz * e2z;
+    const denom = d00 * d11 - d01 * d01;
+    let v = 0;
+    let w = 0;
+    if (Math.abs(denom) > 1e-20) {
+      v = (d11 * d20 - d01 * d21) / denom;
+      w = (d00 * d21 - d01 * d20) / denom;
+    }
+    v = v < 0 ? 0 : v > 1 ? 1 : v;
+    w = w < 0 ? 0 : w > 1 ? 1 : w;
+    if (v + w > 1) {
+      const s = 1 / (v + w);
+      v *= s;
+      w *= s;
+    }
+    const u = 1 - v - w;
+    out[0] = u * (colours[v0 * 3] ?? 0) + v * (colours[v1 * 3] ?? 0) + w * (colours[v2 * 3] ?? 0);
+    out[1] = u * (colours[v0 * 3 + 1] ?? 0) + v * (colours[v1 * 3 + 1] ?? 0) + w * (colours[v2 * 3 + 1] ?? 0);
+    out[2] = u * (colours[v0 * 3 + 2] ?? 0) + v * (colours[v1 * 3 + 2] ?? 0) + w * (colours[v2 * 3 + 2] ?? 0);
+    return true;
+  };
+
   return {
     assetId,
     triangleCount: triCount,
@@ -655,5 +711,7 @@ export function buildMeshBvh(
     signedVolume: topo.signedVolume,
     queryDistance: distance,
     querySignedDistance: signed,
+    hasColours: colours !== undefined,
+    queryColour: colourAt,
   };
 }

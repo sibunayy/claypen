@@ -3,12 +3,12 @@
 
 import type { ShapeParams } from './types';
 
-const STRIDE = 13;
+const STRIDE = 17;
 const MODE_CONE = 0;
 const MODE_SPHERES = 1;
 
 interface LimbCache {
-  /** Per segment: ax,ay,az, bax,bay,baz, r1, r2, l2, rr, a2, il2, mode. */
+  /** Per segment: ax,ay,az, bax,bay,baz, r1, r2, l2, rr, a2, il2, mode, then a bounding sphere cx,cy,cz,R. */
   seg: Float64Array;
   count: number;
   flatCaps: boolean;
@@ -81,6 +81,11 @@ function build(params: ShapeParams): LimbCache | null {
     seg[o + 11] = l2 > 1e-12 ? 1 / l2 : 0;
     // Degenerate (zero-length) or one sphere swallowing the other → union of two spheres.
     seg[o + 12] = l2 < 1e-9 || a2 <= 1e-6 ? MODE_SPHERES : MODE_CONE;
+    // Bounding sphere of the segment: lets far-away queries skip the cone maths entirely.
+    seg[o + 13] = a[0] + bax * 0.5;
+    seg[o + 14] = a[1] + bay * 0.5;
+    seg[o + 15] = a[2] + baz * 0.5;
+    seg[o + 16] = Math.sqrt(l2) * 0.5 + Math.max(ra, rb);
   }
 
   const tangent = (
@@ -126,6 +131,14 @@ export function sdLimb3D(px: number, py: number, pz: number, params: ShapeParams
   let best = 1e6;
   for (let i = 0; i < c.count; i++) {
     const o = i * STRIDE;
+    // d >= |p - centre| - R for every point, so a segment that cannot beat `best` is skipped.
+    if (
+      Math.hypot(px - (seg[o + 13] ?? 0), py - (seg[o + 14] ?? 0), pz - (seg[o + 15] ?? 0)) -
+        (seg[o + 16] ?? 0) >=
+      best
+    ) {
+      continue;
+    }
     const pax = px - (seg[o] ?? 0);
     const pay = py - (seg[o + 1] ?? 0);
     const paz = pz - (seg[o + 2] ?? 0);

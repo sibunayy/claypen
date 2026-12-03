@@ -127,6 +127,7 @@ export function TopBar() {
               aria-haspopup="dialog"
               aria-expanded={galleryOpen}
               title="My Toys"
+              aria-label="My Toys"
               data-testid="my-toys-button"
               onClick={(e) => {
                 // Safari doesn't focus a button on tap: do it so the sheet can hand focus back.

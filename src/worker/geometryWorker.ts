@@ -11,6 +11,7 @@ import {
   runParseStl,
   runPrintCheck,
   runRegisterAsset,
+  runVoxelRemesh,
   type JobContext,
   type JobOutput,
 } from './printJobs';
@@ -77,7 +78,8 @@ async function handleJob(msg: WorkerRequest): Promise<void> {
     msg.type !== 'registerAsset' &&
     msg.type !== 'parseStl' &&
     msg.type !== 'printCheck' &&
-    msg.type !== 'exportModel'
+    msg.type !== 'exportModel' &&
+    msg.type !== 'voxelRemesh'
   ) {
     return;
   }
@@ -100,6 +102,9 @@ async function handleJob(msg: WorkerRequest): Promise<void> {
         break;
       case 'exportModel':
         out = await runExportModel(msg, jobCtx);
+        break;
+      case 'voxelRemesh':
+        out = await runVoxelRemesh(msg, jobCtx);
         break;
     }
     if (out) ctx.postMessage(out.response, out.transfer);
